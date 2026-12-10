@@ -152,6 +152,9 @@ struct NoteEditor: View {
                         .transition(.move(edge: .trailing).combined(with: .opacity))
                     }
                 }
+                // Nothing scrolls under the toolbar: views drawn in their own layer (a clipped icon tile, a table)
+                // were painted over the toolbar's edge effect, on top of the breadcrumb.
+                .clipped()
             }
             .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { editorWidth = $0 }
             Divider()
