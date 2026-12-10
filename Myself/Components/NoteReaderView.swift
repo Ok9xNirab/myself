@@ -6,6 +6,21 @@ enum NoteReaderText {
     /// Marks an image's attachment character with its file name, so a click can open it.
     static let imageKey = NSAttributedString.Key("MySelfNoteImage")
 
+    /// Marks a heading's paragraph with its block's ID, so the side rail's outline can scroll to it.
+    static let headingKey = NSAttributedString.Key("MySelfNoteHeading")
+
+    /// The top of each heading in a laid-out text view, by block ID, in the container's coordinates.
+    static func headingOffsets(_ layout: NSLayoutManager, _ container: NSTextContainer) -> [ID: CGFloat] {
+        guard let storage = layout.textStorage, storage.length > 0 else { return [:] }
+        var offsets: [ID: CGFloat] = [:]
+        storage.enumerateAttribute(headingKey, in: NSRange(location: 0, length: storage.length)) { value, range, _ in
+            guard let id = value as? ID, offsets[id] == nil else { return }
+            let glyphs = layout.glyphRange(forCharacterRange: NSRange(location: range.location, length: 1), actualCharacterRange: nil)
+            offsets[id] = layout.lineFragmentRect(forGlyphAt: glyphs.location, effectiveRange: nil).minY
+        }
+        return offsets
+    }
+
     /// A `[[label|id]]` link becomes a link to `myself-note:<id>`, so a click reaches the text view's delegate.
     private static let noteLinkScheme = "myself-note"
 
@@ -75,7 +90,9 @@ enum NoteReaderText {
                 default: (1.06, .semibold, 10)
                 }
                 let textSize = size * scale
-                paragraph(inline(block.text, size: textSize, weight: weight, color: .labelCompat),
+                let heading = inline(block.text, size: textSize, weight: weight, color: .labelCompat)
+                heading.addAttribute(headingKey, value: block.id, range: NSRange(location: 0, length: heading.length))
+                paragraph(heading,
                           style(lineSpacing: textSize * (bengali ? 0.3 : 0.15), before: before, after: 6, lineHeight: lineHeight(textSize, weight: weight)))
             case .bullet, .num, .todo:
                 let done = block.kind == .todo && block.done == true
@@ -435,6 +452,8 @@ struct NoteReaderView: NSViewRepresentable {
     var onOpenNote: (ID) -> Void
     /// The note link under the pointer and its rect in the view, or nil when the pointer leaves it.
     var onHoverNote: (ID?, CGRect) -> Void
+    /// Where each heading starts in the view, by block ID, reported after every rebuild.
+    var onHeadings: ([ID: CGFloat]) -> Void = { _ in }
 
     func makeCoordinator() -> Coordinator { Coordinator() }
 
@@ -597,6 +616,12 @@ struct NoteReaderView: NSViewRepresentable {
             guard let parent, width > 0 else { return }
             built = parent.note
             view.textStorage?.setAttributedString(string(parent.note, width: width))
+            guard let layout = view.layoutManager, let container = view.textContainer else { return }
+            layout.ensureLayout(for: container)
+            let origin = view.textContainerOrigin.y
+            let offsets = NoteReaderText.headingOffsets(layout, container).mapValues { $0 + origin }
+            // Reported after this update, since the editor keeps them in state.
+            DispatchQueue.main.async { parent.onHeadings(offsets) }
         }
 
         func textView(_ textView: NSTextView, clickedOn cell: any NSTextAttachmentCellProtocol, in cellFrame: NSRect, at charIndex: Int) {
@@ -622,6 +647,7 @@ struct NoteReaderView: UIViewRepresentable {
     var onOpenNote: (ID) -> Void
     /// macOS only: touch has no hover.
     var onHoverNote: (ID?, CGRect) -> Void
+    var onHeadings: ([ID: CGFloat]) -> Void = { _ in }
 
     func makeCoordinator() -> Coordinator { Coordinator() }
 
@@ -660,6 +686,10 @@ struct NoteReaderView: UIViewRepresentable {
             guard let parent else { return }
             built = parent.note
             view.attributedText = NoteReaderText.build(parent.note, width: width, imageURL: parent.imageURL, isKnownNote: parent.isKnownNote)
+            let layout = view.layoutManager
+            layout.ensureLayout(for: view.textContainer)
+            let offsets = NoteReaderText.headingOffsets(layout, view.textContainer).mapValues { $0 + view.textContainerInset.top }
+            DispatchQueue.main.async { parent.onHeadings(offsets) }
         }
 
         func textView(_ textView: UITextView, primaryActionFor textItem: UITextItem, defaultAction: UIAction) -> UIAction? {

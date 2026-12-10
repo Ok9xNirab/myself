@@ -447,9 +447,6 @@ struct NoteLocationField: View {
 /// headings, which scroll to their block, the notes it links to and the notes that mention it.
 struct NoteSideRail: View {
     var note: Note
-    /// Headings are listed only while editing: reader mode draws the note as one text view, with no blocks to
-    /// scroll to.
-    var outline: Bool
     var onOpen: (ID) -> Void
     var onScrollTo: (ID) -> Void
     @Environment(AppStore.self) private var store
@@ -458,7 +455,7 @@ struct NoteSideRail: View {
         let all = store.noteSummaries
         let outgoing = (all.first { $0.id == note.id }?.linkIDs ?? []).compactMap { id in all.first { $0.id == id } }
         let backlinks = all.filter { $0.id != note.id && $0.linkIDs.contains(note.id) && store.isNoteVisible($0) }
-        let headings = outline ? note.blocks.filter { [.h1, .h2, .h3].contains($0.kind) && !NoteText.plain($0.text).trimmingCharacters(in: .whitespaces).isEmpty } : []
+        let headings = note.blocks.filter { [.h1, .h2, .h3].contains($0.kind) && !NoteText.plain($0.text).trimmingCharacters(in: .whitespaces).isEmpty }
         ScrollView {
             VStack(alignment: .leading, spacing: 0) {
                 if !headings.isEmpty {
@@ -477,13 +474,8 @@ struct NoteSideRail: View {
                     }
                     .padding(.bottom, 22)
                 }
-                heading("Linked from")
-                if backlinks.isEmpty {
-                    Text("No notes link here yet. Type [[ in another note to link to this one.")
-                        .font(.system(size: 12))
-                        .foregroundStyle(Palette.ink3)
-                        .fixedSize(horizontal: false, vertical: true)
-                } else {
+                if !backlinks.isEmpty {
+                    heading("Linked from")
                     VStack(spacing: 6) {
                         ForEach(backlinks) { RailNoteCard(note: $0, origin: store.noteOrigin(of: $0)) { onOpen($0) } }
                     }

@@ -52,6 +52,8 @@ struct NoteEditor: View {
     @State private var linkHoverTask: Task<Void, Never>?
     /// The reader view's position in the editor, for placing previews of its links.
     @State private var readerOrigin = NoteLinkOrigin()
+    /// Where each heading sits in reader mode, so the side rail's outline can scroll to it.
+    @State private var readerHeadings: [ID: CGFloat] = [:]
     /// The drag-selection box while dragging.
     @State private var band: CGRect?
     private static let paperSpace = "paper"
@@ -139,7 +141,7 @@ struct NoteEditor: View {
                         if let hoveredLink { NoteLinkPreviewPlacement(hover: hoveredLink) }
                     }
                     if showsRail {
-                        NoteSideRail(note: current, outline: !reading, onOpen: followLink) { id in
+                        NoteSideRail(note: current, onOpen: followLink) { id in
                             withAnimation(.smooth) { proxy.scrollTo(id, anchor: .top) }
                         }
                         .frame(width: 236)
@@ -203,7 +205,14 @@ struct NoteEditor: View {
 
             if reading {
                 NoteReaderView(note: current, imageURL: imageURL, onOpenImage: openImage, isKnownNote: { known.contains($0) },
-                               onOpenNote: followLink, onHoverNote: { id, rect in hoverLink(id, rect: rect.offsetBy(dx: readerOrigin.point.x, dy: readerOrigin.point.y)) })
+                               onOpenNote: followLink, onHoverNote: { id, rect in hoverLink(id, rect: rect.offsetBy(dx: readerOrigin.point.x, dy: readerOrigin.point.y)) },
+                               onHeadings: { if readerHeadings != $0 { readerHeadings = $0 } })
+                    // An invisible marker at each heading, under the block's ID, for the outline's `scrollTo`.
+                    .overlay(alignment: .topLeading) {
+                        ForEach(Array(readerHeadings), id: \.key) { id, y in
+                            Color.clear.frame(width: 1, height: 1).id(id).padding(.top, y)
+                        }
+                    }
                     .onGeometryChange(for: CGPoint.self) { $0.frame(in: .named(Self.linkSpace)).origin } action: { readerOrigin.point = $0 }
                 Color.clear.frame(height: 40)
                 if !showsRail { NoteLinksSection(noteID: note.id, onOpen: followLink) }
