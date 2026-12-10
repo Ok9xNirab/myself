@@ -1738,15 +1738,21 @@ private struct TableBlockView: View {
     }
 }
 
-/// A table's cells in a bordered grid, header row shaded. Too wide for the page, it scrolls sideways.
+/// A table's cells in a bordered grid, header row shaded. Too wide for the page, its cells wrap; only a table
+/// with too many columns to wrap scrolls sideways. (A nested scroll view draws over the window toolbar instead of
+/// passing under its scroll edge effect, so it's the last resort.)
 struct NoteTableGrid: View {
     var table: NoteTable
 
     private var size: CGFloat { NoteTypeface.bodySize * 0.93 }
+    /// The narrowest a column gets by wrapping its cells.
+    private static let wrappedColumnWidth: CGFloat = 120
 
     var body: some View {
         ViewThatFits(in: .horizontal) {
             grid
+            // Reports a narrow ideal width so it's chosen when the columns can wrap; laid out at the page's width.
+            grid.frame(idealWidth: CGFloat(max(1, table.header.count)) * Self.wrappedColumnWidth, alignment: .leading)
             ScrollView(.horizontal) { grid }
                 .scrollIndicators(.automatic)
         }
