@@ -35,6 +35,8 @@ struct NoteEditor: View {
     /// Width of the editor, which decides whether the side rail fits.
     @State private var editorWidth: CGFloat = 0
     @AppStorage(PrefKey.paperWidth) private var paperWidthSetting = PaperWidth.comfortable
+    /// The toolbar's sidebar button: hides the rail even when it fits.
+    @AppStorage(PrefKey.noteSidebar) private var sidebarOn = true
     /// Pointer over the top of the note, which shows Add icon / Add cover.
     @State private var headerHover = HoverState()
     /// Image block waiting for a file from the open panel.
@@ -87,7 +89,9 @@ struct NoteEditor: View {
 
     /// The rail beside the note ("On this page", links), when the editor is wide enough for it; otherwise links
     /// show under the note.
-    private var showsRail: Bool { editorWidth >= 980 }
+    /// A note's own window has no list beside it, so the rail fits in a narrower window.
+    private var showsRail: Bool { sidebarOn && railFits }
+    private var railFits: Bool { editorWidth >= (showsBrowser == nil ? 760 : 980) }
 
     /// Space between the paper's edge and the text.
     private var paperInset: CGFloat { paperWidth < 640 ? 28 : 56 }
@@ -1027,6 +1031,14 @@ struct NoteEditor: View {
             }
         }
         #endif
+        if railFits {
+            ToolbarItem(placement: .primaryAction) {
+                Button(sidebarOn ? "Hide Sidebar" : "Show Sidebar", systemImage: "sidebar.right") {
+                    withAnimation(.smooth) { sidebarOn.toggle() }
+                }
+                .help(sidebarOn ? "Hide the outline and links" : "Show the outline and links")
+            }
+        }
         ToolbarItem(placement: .primaryAction) {
             Button(reading ? "Turn Off Reader Mode" : "Reader Mode", systemImage: reading ? "book.fill" : "book", action: toggleReader)
                 .keyboardShortcut("r", modifiers: [.command, .shift])

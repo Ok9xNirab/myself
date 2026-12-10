@@ -57,7 +57,7 @@ import SwiftUI
                     .appPreferences()
             }
         }
-        .defaultSize(width: 760, height: 680)
+        .defaultSize(width: 1000, height: 720)
         .handlesExternalEvents(matching: [])
 
         // An image from a note at full size, opened by clicking it or its zoom button.

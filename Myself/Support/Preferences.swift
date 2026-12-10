@@ -8,6 +8,7 @@ enum PrefKey {
     static let spaceTheme = "spaceTheme"          // SpaceTheme raw value
     static let themeAppearance = "themeAppearance" // ThemeAppearance raw value: match the system, or let the theme decide
     static let paperWidth = "paperWidth"          // PaperWidth raw value
+    static let noteSidebar = "showNoteSidebar"    // the note editor's side rail (outline, links), when it fits
     static let iCloudSync = "iCloudSync"
     static let autoSync = "iCloudAutoSync"        // off: sync only on ⌘S (Sync Now)
     static let syncFeatures = "syncFeatureVisibility"
