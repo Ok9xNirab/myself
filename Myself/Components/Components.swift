@@ -35,6 +35,9 @@ struct PageScroll<Content: View>: View {
                     .environment(\.pageWidth, width)
             }
             .scrollContentBackground(.hidden)
+            // Nothing scrolls under the toolbar: views drawn in their own layer (the header's icon tile, cards with
+            // shadows) were painted over the toolbar's edge effect, on top of its title and buttons.
+            .clipped()
         }
         .scapeBackground()
     }
