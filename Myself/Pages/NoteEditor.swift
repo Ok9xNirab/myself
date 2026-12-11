@@ -54,8 +54,12 @@ struct NoteEditor: View {
     @State private var linkHoverTask: Task<Void, Never>?
     /// The reader view's position in the editor, for placing previews of its links.
     @State private var readerOrigin = NoteLinkOrigin()
-    /// Where each heading sits in reader mode, so the side rail's outline can scroll to it.
+    /// Where each heading sits in the reader view, so the side rail's outline can scroll to it.
     @State private var readerHeadings: [ID: CGFloat] = [:]
+    /// The page's scroll offset (y) and top inset (x), kept out of SwiftUI state so scrolling doesn't redraw the editor.
+    @State private var scrollOffset = NoteLinkOrigin()
+    /// Scrolls reader mode to a heading: one text view holds the whole note, so there's no view to `scrollTo`.
+    @State private var scrollPosition = ScrollPosition()
     /// The drag-selection box while dragging.
     @State private var band: CGRect?
     private static let paperSpace = "paper"
@@ -138,6 +142,8 @@ struct NoteEditor: View {
                             .padding(.top, 18)
                             .frame(maxWidth: .infinity)
                     }
+                    .scrollPosition($scrollPosition)
+                    .onScrollGeometryChange(for: CGPoint.self) { CGPoint(x: $0.contentInsets.top, y: $0.contentOffset.y) } action: { scrollOffset.point = $1 }
                     .onGeometryChange(for: CGSize.self) { $0.size } action: { (paperWidth, scrollHeight) = ($0.width, $0.height) }
                     .onScrollPhaseChange { _, phase in if phase.isScrolling { hoverLink(nil, rect: .zero) } }
                     .coordinateSpace(.named(Self.linkSpace))
@@ -146,7 +152,16 @@ struct NoteEditor: View {
                     }
                     if showsRail {
                         NoteSideRail(note: current, onOpen: followLink) { id in
-                            withAnimation(.smooth) { proxy.scrollTo(id, anchor: .top) }
+                            if reading {
+                                // The reader view's top in the scroll content, plus the heading's place in it, brought
+                                // to the top of the visible area (below any inset).
+                                guard let y = readerHeadings[id] else { return }
+                                let inset = scrollOffset.point.x
+                                let target = max(-inset, scrollOffset.point.y + readerOrigin.point.y + y - inset)
+                                withAnimation(.smooth) { scrollPosition.scrollTo(y: target) }
+                            } else {
+                                withAnimation(.smooth) { proxy.scrollTo(id, anchor: .top) }
+                            }
                         }
                         .frame(width: 236)
                         .transition(.move(edge: .trailing).combined(with: .opacity))
@@ -214,12 +229,6 @@ struct NoteEditor: View {
                 NoteReaderView(note: current, imageURL: imageURL, onOpenImage: openImage, isKnownNote: { known.contains($0) },
                                onOpenNote: followLink, onHoverNote: { id, rect in hoverLink(id, rect: rect.offsetBy(dx: readerOrigin.point.x, dy: readerOrigin.point.y)) },
                                onHeadings: { if readerHeadings != $0 { readerHeadings = $0 } })
-                    // An invisible marker at each heading, under the block's ID, for the outline's `scrollTo`.
-                    .overlay(alignment: .topLeading) {
-                        ForEach(Array(readerHeadings), id: \.key) { id, y in
-                            Color.clear.frame(width: 1, height: 1).id(id).padding(.top, y)
-                        }
-                    }
                     .onGeometryChange(for: CGPoint.self) { $0.frame(in: .named(Self.linkSpace)).origin } action: { readerOrigin.point = $0 }
                 Color.clear.frame(height: 40)
                 if !showsRail { NoteLinksSection(noteID: note.id, onOpen: followLink) }
