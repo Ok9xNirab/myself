@@ -264,6 +264,7 @@ let cloudSchema = Schema([
     var recordID: String = ""
     var copyID: String = ""
     var subject: String = ""
+    var desc: String = ""
     var hex: Int = 0
     var createdAt: Date = Date.now
     var updatedAt: Date = Date.now
@@ -400,6 +401,6 @@ extension StudySubject {
             StudyTopic(id: t.recordID, name: t.name, revisions: t.revisions, lastRevised: t.lastRevised, previousRevised: t.previousRevised,
                        noteIDs: (t.notes ?? []).sorted { $0.createdAt < $1.createdAt }.map(\.recordID))
         }
-        self.init(id: m.recordID, subject: m.subject, hex: UInt32(stored: m.hex), topics: topics, createdAt: m.createdAt, updatedAt: m.updatedAt)
+        self.init(id: m.recordID, subject: m.subject, desc: m.desc.isEmpty ? nil : m.desc, hex: UInt32(stored: m.hex), topics: topics, createdAt: m.createdAt, updatedAt: m.updatedAt)
     }
 }

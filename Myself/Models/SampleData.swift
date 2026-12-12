@@ -129,7 +129,7 @@ enum SampleData {
         // Staggered so the subjects keep this order (the store sorts them by creation date).
         func created(_ i: Int) -> Date { Date.now.addingTimeInterval(Double(i)) }
         return [
-            StudySubject(id: "j1", subject: "System Design", hex: 0x2B7BBF, topics: [
+            StudySubject(id: "j1", subject: "System Design", desc: "Scalability, storage and the classic interview designs.", hex: 0x2B7BBF, topics: [
                 t("Rate limiter design", 0, nil), t("Distributed message queue", 0, nil), t("Consistent hashing", 1, 2),
                 t("CAP theorem & trade-offs", 3, 1), t("Caching strategies", 2, 4), t("Load balancing basics", 5, 9),
             ], createdAt: created(0)),

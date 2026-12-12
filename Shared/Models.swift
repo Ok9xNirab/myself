@@ -261,6 +261,8 @@ struct StudySubject: Identifiable, Equatable, Codable, SyncRecord {
 
     var id = newID()
     var subject: String
+    /// Optional description shown under the subject's name; optional so folders from before it decode.
+    var desc: String?
     var hex: UInt32
     var topics: [StudyTopic] = []
     var createdAt = Date.now

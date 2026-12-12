@@ -272,6 +272,15 @@ private struct SubjectChecklist: View {
                         Circle().fill(subject.color).frame(width: 9, height: 9)
                         Text(subject.subject).font(.system(size: 22, weight: .bold)).lineLimit(1)
                     }
+                    if let desc = subject.desc, !desc.isEmpty {
+                        Text(desc)
+                            .font(.system(size: 13.5))
+                            .foregroundStyle(Palette.ink2)
+                            .lineLimit(4)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .textSelection(.enabled)
+                            .padding(.top, -4)
+                    }
                     HStack(spacing: 12) {
                         ProgressBar(value: Double(pct), color: subject.color, height: 5)
                             .frame(width: 190)
@@ -803,6 +812,11 @@ private struct StudySubjectSheet: View {
                 dismiss()
             }
             .focused($focused)
+            TextField("Description", text: Binding(get: { draft.desc ?? "" }, set: { draft.desc = $0 }),
+                      prompt: Text("Add a description"), axis: .vertical)
+                .textFieldStyle(.plain)
+                .font(.system(size: 14))
+                .lineLimit(1...6)
             Text(isNew ? "Add topics once it\u{2019}s created" : "\(draft.topics.count) topics \u{00B7} \(draft.dueCount) due")
                 .font(.system(size: 14)).foregroundStyle(Palette.ink2)
         } rows: {
@@ -815,6 +829,8 @@ private struct StudySubjectSheet: View {
 
     private func save() {
         draft.subject = trimmed(draft.subject)
+        let desc = trimmed(draft.desc ?? "")
+        draft.desc = desc.isEmpty ? nil : desc
         // Topics may have changed while the sheet was open; only the name and colour come from it.
         if let current = store.jobStudy.first(where: { $0.id == draft.id }) { draft.topics = current.topics }
         store.saveStudySubject(draft, undoManager: undoManager)

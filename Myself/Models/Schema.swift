@@ -203,6 +203,7 @@ extension KanbanCard: CloudBacked {
 extension StudySubject: CloudBacked {
     func apply(to m: StudySubjectModel, in store: CloudStore) {
         m.subject = subject
+        m.desc = desc ?? ""
         m.hex = Int(hex)
         m.createdAt = createdAt
         store.syncChildren(of: m, \.topics, to: topics, id: \.id, make: { StudyTopicModel() }) { child, topic, order in
