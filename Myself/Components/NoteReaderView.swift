@@ -9,7 +9,9 @@ enum NoteReaderText {
     /// Marks a heading's paragraph with its block's ID, so the side rail's outline can scroll to it.
     static let headingKey = NSAttributedString.Key("MySelfNoteHeading")
 
-    /// Marks the first character of every block with its ID, so switching to and from the editor keeps the place.
+    /// Marks every block's text with its ID, so switching to and from the editor keeps the place. The whole block,
+    /// not its first character: an attribute on one character splits it from its vowel sign into another run, and
+    /// a two-part sign (কো) then draws scrambled.
     static let blockKey = NSAttributedString.Key("MySelfNoteBlock")
 
     /// The top of each block (headings included) in a laid-out text view, by block ID, in the container's coordinates.
@@ -78,7 +80,7 @@ enum NoteReaderText {
             if folded[index] { continue }
             let start = out.length
             defer {
-                if out.length > start { out.addAttribute(blockKey, value: block.id, range: NSRange(location: start, length: 1)) }
+                if out.length > start { out.addAttribute(blockKey, value: block.id, range: NSRange(location: start, length: out.length - start)) }
             }
             let number = numbers[index]
             let bengali = NoteText.hasBengali(block.text)
