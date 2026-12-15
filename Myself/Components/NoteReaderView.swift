@@ -305,7 +305,7 @@ enum NoteReaderText {
         style.lineSpacing = lineSpacing
         style.paragraphSpacingBefore = before
         #if os(macOS)
-        style.paragraphSpacing = after  // the line spacing after a paragraph's last line is dropped by `Coordinator`
+        style.paragraphSpacing = after  // after the last line's spacing, which `Coordinator` keeps but in text blocks
         #else
         // UIKit adds the line spacing after a paragraph's last line too, so it counts towards the gap.
         style.paragraphSpacing = max(0, after - lineSpacing)
@@ -789,8 +789,9 @@ struct NoteReaderView: NSViewRepresentable {
             return height
         }
 
-        /// Line spacing goes between a paragraph's lines only, as in the editor; TextKit would also add it after the
-        /// last line. Code lines are separate paragraphs in one block, so they keep it between them.
+        /// Every line of a paragraph is as tall as the editor's, its last included, so a wrapped line sits no farther
+        /// from the next than a new paragraph does. A text block (code, a quote) has its own padding, so its last line
+        /// drops it; code lines are separate paragraphs in one block, so they keep it between them.
         func layoutManager(_ layoutManager: NSLayoutManager, lineSpacingAfterGlyphAt glyphIndex: Int,
                            withProposedLineFragmentRect rect: NSRect) -> CGFloat {
             guard let storage = layoutManager.textStorage, storage.length > 0 else { return 0 }
@@ -801,7 +802,8 @@ struct NoteReaderView: NSViewRepresentable {
             let text = storage.string as NSString
             let lineBreak = text.character(at: index) == 10 ? index : index + 1
             guard lineBreak >= storage.length || text.character(at: lineBreak) == 10 else { return spacing }  // wrapped line
-            guard let block = style?.textBlocks.first, lineBreak + 1 < storage.length,
+            guard let block = style?.textBlocks.first else { return spacing }
+            guard lineBreak + 1 < storage.length,
                   let next = storage.attribute(.paragraphStyle, at: lineBreak + 1, effectiveRange: nil) as? NSParagraphStyle,
                   next.textBlocks.first === block else { return 0 }
             return spacing
