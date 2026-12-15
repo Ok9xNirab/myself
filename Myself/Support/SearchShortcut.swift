@@ -240,18 +240,12 @@ private final class SearchPanel: NSPanel {
         let appearance = UserDefaults.standard.string(forKey: PrefKey.appearance) ?? ""
         self.appearance = appearance == "dark" ? NSAppearance(named: .darkAqua) : appearance == "light" ? NSAppearance(named: .aqua) : nil
         let radius = QuickOpenView.cornerRadius
-        let host = NSHostingView(rootView: content
-            .overlay { RoundedRectangle(cornerRadius: radius, style: .continuous).strokeBorder(Color.primary.opacity(0.12), lineWidth: 0.5) })
+        let host = NSHostingView(rootView: content)
         let size = host.fittingSize
-        // The design's glass: blur what's behind the panel (a SwiftUI material would only blend within this clear window).
-        let glass = NSVisualEffectView(frame: NSRect(origin: .zero, size: size))
-        glass.material = .popover
-        glass.blendingMode = .behindWindow
-        glass.state = .active
-        glass.maskImage = Self.roundedMask(radius: radius)
-        host.frame = glass.bounds
-        host.autoresizingMask = [.width, .height]
-        glass.addSubview(host)
+        // Liquid Glass over whatever is behind the panel (SwiftUI's glass would only see this clear window).
+        let glass = NSGlassEffectView(frame: NSRect(origin: .zero, size: size))
+        glass.cornerRadius = radius
+        glass.contentView = host
         contentView = glass
         // Centred on the screen with the pointer, a little above the middle, like Spotlight.
         let screen = NSScreen.screens.first { $0.frame.contains(NSEvent.mouseLocation) } ?? NSScreen.main
@@ -266,19 +260,6 @@ private final class SearchPanel: NSPanel {
             guard let self, let field = Self.firstTextField(in: host) else { return }
             makeFirstResponder(field)
         }
-    }
-
-    /// A stretchable rounded-rectangle mask for the visual effect view, so the blur and the window shadow follow the corners.
-    private static func roundedMask(radius: CGFloat) -> NSImage {
-        let edge = radius * 2 + 1
-        let image = NSImage(size: NSSize(width: edge, height: edge), flipped: false) { rect in
-            NSColor.black.setFill()
-            NSBezierPath(roundedRect: rect, xRadius: radius, yRadius: radius).fill()
-            return true
-        }
-        image.capInsets = NSEdgeInsets(top: radius, left: radius, bottom: radius, right: radius)
-        image.resizingMode = .stretch
-        return image
     }
 
     private static func firstTextField(in view: NSView) -> NSTextField? {

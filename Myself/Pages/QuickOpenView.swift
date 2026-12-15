@@ -6,7 +6,7 @@ enum QuickOpenTarget { case page(Page), note(ID), settings, newTodo, newOfficeTa
 /// ⌘K palette (the v2 design's Quick Open): jump to a page or to any open item, or run an action. In the main window it
 /// floats over the page (`QuickOpenOverlay`); on macOS it's also the Spotlight-style panel opened by the system-wide
 /// search shortcut, which passes `onClose` and lets `SearchShortcut` open the result. The presenter draws the glass
-/// behind it (`quickOpenChrome`, or the panel's own visual effect view).
+/// behind it (`quickOpenChrome`, or the panel's own `NSGlassEffectView`).
 struct QuickOpenView: View {
     var onClose: (() -> Void)?
     @Environment(AppStore.self) private var store
@@ -256,15 +256,15 @@ struct QuickOpenOverlay: View {
 }
 
 extension View {
-    /// The palette's glass card: a translucent material with a hairline edge and a deep, soft shadow (on the
-    /// background shape, so the content isn't re-rendered for it).
+    /// The palette's glass card: Liquid Glass over the page, with a soft shadow (on a background shape, so the
+    /// content isn't re-rendered for it).
     func quickOpenChrome() -> some View {
         let shape = RoundedRectangle(cornerRadius: QuickOpenView.cornerRadius, style: .continuous)
         return clipShape(shape)
+            .glassEffect(.regular, in: shape)
             .background {
-                shape.fill(.regularMaterial)
-                    .shadow(color: .black.opacity(0.28), radius: 40, y: 24)
+                shape.fill(.clear)
+                    .shadow(color: .black.opacity(0.22), radius: 36, y: 22)
             }
-            .overlay { shape.strokeBorder(Color.primary.opacity(0.12), lineWidth: 0.5) }
     }
 }
