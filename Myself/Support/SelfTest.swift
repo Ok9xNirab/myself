@@ -9,6 +9,13 @@ import Foundation
 /// deletes, duplicate merging, folder import and images are exercised.
 enum SelfTest {
     static func runIfRequested() {
+        #if os(macOS)
+        let args = ProcessInfo.processInfo.arguments
+        if let i = args.firstIndex(of: "-renderNoteEditor"), i + 1 < args.count {
+            renderEditor(to: URL(fileURLWithPath: args[i + 1]), dark: args.contains("-dark"))
+            exit(0)
+        }
+        #endif
         guard ProcessInfo.processInfo.arguments.contains("-selfTest") else { return }
         let failures = run()
         print(failures.isEmpty ? "SELFTEST PASSED" : "SELFTEST FAILED\n" + failures.map { "- " + $0 }.joined(separator: "\n"))
@@ -106,6 +113,42 @@ enum SelfTest {
         let withLinks = Note(categoryID: "nc1", blocks: [NoteBlock(.p, "[[A|one]] [[A again|one]]"), NoteBlock(.code, "[[B|two]]")])
         check(withLinks.linkIDs == ["one"], "links: got \(withLinks.linkIDs)")
         check(!withLinks.searchText.contains("one") && withLinks.searchText.contains("a again"), "links: search text is \(withLinks.searchText)")
+
+        // The editor's text: every note's blocks are written out and read back unchanged, IDs kept.
+        func same(_ a: [NoteBlock], _ b: [NoteBlock]) -> Bool {
+            a.count == b.count && zip(a, b).allSatisfy { x, y in
+                x.kind == y.kind && x.text == y.text && x.level == y.level && (x.done ?? false) == (y.done ?? false) && x.image == y.image
+                    && (x.kind != .code || (x.lang ?? .plaintext) == (y.lang ?? .plaintext))
+            }
+        }
+        var tricky = [NoteBlock(.p, "- not a list"), NoteBlock(.p, "\\# backslash"), NoteBlock(.p, "\tstarts with a tab"), NoteBlock(.p, "two\nlines"),
+                      NoteBlock(.toggle, "Toggle"), NoteBlock(.p, "inside"), NoteBlock(.num, "one"), NoteBlock(.num, "nested"), NoteBlock(.todo, "done", done: true),
+                      NoteBlock(.code, "let a = 1\n\nlet b = 2", lang: .python), NoteBlock(.math, "x^2"), NoteBlock(.table, NoteTable.template),
+                      NoteBlock(.image, "A caption"), NoteBlock(.hr), NoteBlock(.p, ""), NoteBlock(.quote, "")]
+        tricky[4].collapsed = true
+        tricky[5].indent = 1
+        tricky[7].indent = 1
+        tricky[12].image = "pic.png"
+        for (i, note) in (notes + [Note(categoryID: "nc1", blocks: tricky)]).enumerated() {
+            let text = NoteSource.text(note.blocks)
+            let parsed = NoteSource.parse(text, previous: note.blocks).map(\.block)
+            check(same(parsed, note.blocks), "editor text: note \(i) changed going through \(text.debugDescription)\ngot \(parsed.map { "\($0.kind) \($0.text.debugDescription) \($0.level)" })")
+            check(parsed.map(\.id) == note.blocks.map(\.id), "editor text: note \(i) lost its block IDs")
+        }
+        #if os(macOS)
+        failures += editorKeys()
+        #endif
+        let reparsed = NoteSource.parse(NoteSource.text(tricky), previous: tricky).map(\.block)
+        check(reparsed[4].collapsed == true, "editor text: a toggle lost its folded state")
+        check(NoteBlock.hiddenByToggles(tricky) == tricky.indices.map { $0 == 5 }, "toggles: wrong blocks folded")
+        check(NoteBlock.listNumbers([NoteBlock(.num), NoteBlock(.num), { var b = NoteBlock(.num); b.indent = 1; return b }(), NoteBlock(.num)]) == [1, 2, 1, 3],
+              "lists: nested numbering")
+        let nested = NoteBlock.blocks(fromMarkdown: "- a\n  - b\n    - c\n- d")
+        check(nested.map(\.level) == [0, 1, 2, 0], "paste: nesting read as \(nested.map(\.level))")
+        if let data = try? JSONEncoder().encode(tricky[4]), let json = String(data: data, encoding: .utf8) {
+            check(json.contains("\"bullet\"") && json.contains("\"toggle\":true"), "toggles: saved as \(json)")
+            check((try? JSONDecoder().decode(NoteBlock.self, from: data))?.kind == .toggle, "toggles: didn't read back")
+        }
         #if os(macOS)
         if let pdf = NoteExport.pdf(notes, imageURL: { _ in nil }, isKnownNote: { _ in true }), let doc = PDFDocument(data: pdf) {
             check(doc.pageCount >= notes.count, "pdf export: \(doc.pageCount) pages for \(notes.count) notes")
@@ -236,4 +279,137 @@ enum SelfTest {
     /// A 1×1 PNG.
     private static let tinyPNG = Data(base64Encoded: "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M/wHwAEBgIApD5fRAAAAABJRU5ErkJggg==")!
 }
+#if os(macOS)
+import AppKit
+import SwiftUI
+
+extension SelfTest {
+    /// Types into the editor's text view offscreen and checks the blocks it reports.
+    static func editorKeys() -> [String] {
+        var failures: [String] = []
+        var latest: [NoteBlock] = []
+        let controller = NoteSourceController()
+        let note = Note(categoryID: "nc1", blocks: [NoteBlock(.bullet, "one")])
+        let view = NoteSourceView(note: note, controller: controller, hideMarkdown: false, knownNotes: [], imageURL: { _ in nil }, height: 0,
+                                  onChange: { latest = $0 }, onHeight: { _ in }, onExitTop: {}, onOpenImage: { _ in }, onOpenNote: { _ in },
+                                  onHoverNote: { _, _ in }, onPasteImage: { _, _ in }, onSlash: { _ in }, slashKey: { _ in false },
+                                  onLinkPicker: { _, _ in }, onHeadings: { _ in }).frame(width: 600)
+        let host = NSHostingView(rootView: view)
+        host.frame = NSRect(x: 0, y: 0, width: 600, height: 400)
+        let window = NSWindow(contentRect: host.frame, styleMask: [.borderless], backing: .buffered, defer: true)
+        window.contentView = host
+        host.layoutSubtreeIfNeeded()
+        guard let text = controller.textView else { return ["editor keys: no text view"] }
+        window.makeFirstResponder(text)
+        func type(_ s: String) { text.insertText(s, replacementRange: text.selectedRange()) }
+        func key(_ selector: Selector) { text.doCommand(by: selector) }
+        func expect(_ what: String, _ kinds: [(NoteBlock.Kind, String, Int)]) {
+            let got = latest.map { ($0.kind, $0.text, $0.level) }
+            if got.count != kinds.count || !zip(got, kinds).allSatisfy({ $0.0 == $1.0 && $0.1 == $1.1 && $0.2 == $1.2 }) {
+                failures.append("editor keys: \(what): got \(got) text \(text.string.debugDescription)")
+            }
+        }
+        text.setSelectedRange(NSRange(location: text.string.utf16.count, length: 0))
+        key(#selector(NSResponder.insertNewline(_:)))
+        type("two")
+        expect("Return continues a list", [(.bullet, "one", 0), (.bullet, "two", 0)])
+        key(#selector(NSResponder.insertTab(_:)))
+        expect("Tab nests", [(.bullet, "one", 0), (.bullet, "two", 1)])
+        key(#selector(NSResponder.insertNewline(_:)))
+        key(#selector(NSResponder.insertNewline(_:)))
+        expect("Return on an empty nested item goes out a level", [(.bullet, "one", 0), (.bullet, "two", 1), (.bullet, "", 0)])
+        key(#selector(NSResponder.insertNewline(_:)))
+        expect("Return on an empty item ends the list", [(.bullet, "one", 0), (.bullet, "two", 1), (.p, "", 0)])
+        type("+ ")
+        type("fold")
+        key(#selector(NSResponder.insertNewline(_:)))
+        type("child")
+        expect("Return in an open toggle adds a child", [(.bullet, "one", 0), (.bullet, "two", 1), (.toggle, "fold", 0), (.p, "child", 1)])
+        key(#selector(NSResponder.insertNewline(_:)))
+        key(#selector(NSResponder.insertNewline(_:)))
+        type("- [ ] task")
+        key(#selector(NSResponder.insertNewline(_:)))
+        type("next")
+        expect("checklist continues", [(.bullet, "one", 0), (.bullet, "two", 1), (.toggle, "fold", 0), (.p, "child", 1), (.todo, "task", 0), (.todo, "next", 0)])
+        text.setSelectedRange(NSRange(location: (text.string as NSString).length - 4, length: 0))
+        key(#selector(NSResponder.deleteBackward(_:)))
+        expect("Backspace takes the marker off", [(.bullet, "one", 0), (.bullet, "two", 1), (.toggle, "fold", 0), (.p, "child", 1), (.todo, "task", 0), (.p, "next", 0)])
+        text.setSelectedRange(NSRange(location: (text.string as NSString).length, length: 0))
+        key(#selector(NSResponder.insertNewline(_:)))
+        type("```")
+        key(#selector(NSResponder.insertNewline(_:)))
+        type("x = 1")
+        if latest.last?.kind != .code || latest.last?.text != "x = 1" || !text.string.hasSuffix("```\nx = 1\n```") {
+            failures.append("editor keys: ``` and Return should open a code block, got \(text.string.debugDescription)")
+        }
+        window.contentView = nil
+        return failures
+    }
+
+    /// Draws the note editor's text for a sample note into a PNG (`Myself -renderNoteEditor out.png [-dark]`), to check
+    /// its look without touching any store.
+    static func renderEditor(to url: URL, dark: Bool) {
+        let md = """
+        Intro paragraph with **bold**, *italic*, `code`, ==highlight== and a [link](https://example.com). Math $x^2 + y^2$ inline. This line is long enough to wrap onto a second line so the line height can be compared.
+        ## Heading two
+        - First bullet that is long enough to wrap onto the next line so wrapped spacing shows clearly here.
+          - Nested bullet
+            - Third level
+        - Second bullet
+        1. One
+        2. Two
+        - [ ] Open task
+        - [x] Done task
+        > A quote that is also fairly long so that it wraps over more than one line in the editor column.
+        ২. ভাষাবংশ অনুযায়ী (লিখিত উত্তরে এই শ্রেণিবিভাগ দিন)
+        - **অসমিয়া, ওড়িয়া:** বাংলার সবচেয়ে কাছের "সহোদর" ভাষা। শহীদুল্লাহ্‌র চিত্রে অসমিয়া (আসামী) আর বাংলা একই বঙ্গ-কামরূপী শাখার।
+        - **নেপালি:** ইন্দো-আর্য, তবে ভিন্ন (পাহাড়ি) শাখার।
+        ```python
+        def f(x):
+            return x * 2
+        ```
+        $$
+        \\int_0^1 x^2 dx = \\frac{1}{3}
+        $$
+        | Name | Value |
+        | --- | --- |
+        | a | 1 |
+        ---
+        Last line.
+        """
+        var blocks = NoteBlock.blocks(fromMarkdown: md)
+        var toggle = NoteBlock(.toggle, "A toggle (open)")
+        var child = NoteBlock(.p, "Inside the toggle")
+        child.indent = 1
+        var closed = NoteBlock(.toggle, "A folded toggle")
+        closed.collapsed = true
+        var hidden = NoteBlock(.p, "hidden child")
+        hidden.indent = 1
+        blocks.insert(contentsOf: [toggle, child, closed, hidden], at: 5)
+        toggle.text = ""
+        let note = Note(categoryID: "nc1", title: "Test", blocks: blocks)
+        for hide in [false, true] {
+            let view = NoteSourceView(note: note, controller: NoteSourceController(), hideMarkdown: hide, knownNotes: [], imageURL: { _ in nil }, height: 0,
+                                      onChange: { _ in }, onHeight: { _ in }, onExitTop: {}, onOpenImage: { _ in }, onOpenNote: { _ in },
+                                      onHoverNote: { _, _ in }, onPasteImage: { _, _ in }, onSlash: { _ in }, slashKey: { _ in false },
+                                      onLinkPicker: { _, _ in }, onHeadings: { _ in })
+                .frame(width: 720)
+                .padding(20)
+                .background(Color(nsColor: .textBackgroundColor))
+                .environment(\.colorScheme, dark ? .dark : .light)
+            let host = NSHostingView(rootView: view)
+            host.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
+            host.frame = NSRect(x: 0, y: 0, width: 760, height: 2400)
+            host.layoutSubtreeIfNeeded()
+            let size = host.fittingSize
+            host.frame = NSRect(origin: .zero, size: NSSize(width: 760, height: max(200, size.height)))
+            host.layoutSubtreeIfNeeded()
+            guard let rep = host.bitmapImageRepForCachingDisplay(in: host.bounds) else { continue }
+            host.cacheDisplay(in: host.bounds, to: rep)
+            let out = hide ? url.deletingPathExtension().appendingPathExtension("hidden.png") : url
+            try? rep.representation(using: .png, properties: [:])?.write(to: out)
+        }
+    }
+}
+#endif
 #endif

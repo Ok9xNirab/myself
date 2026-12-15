@@ -1,21 +1,112 @@
 import SwiftUI
 import CoreText
 
-/// Fonts for note pages. Latin text uses the system font (SF Pro) and Bengali the system's Bengali face (SF Bangla),
-/// put first in the font's cascade list at its own weight.
+/// The typeface note text is set in (Settings › Typography). The system designs work everywhere; the
+/// named families are offered only where they're installed.
+enum NoteFontFamily: String, CaseIterable, Identifiable {
+    case system, serif, rounded, mono
+    case avenir = "Avenir Next", charter = "Charter", georgia = "Georgia", helvetica = "Helvetica Neue"
+    case iowan = "Iowan Old Style", palatino = "Palatino"
+
+    var id: Self { self }
+
+    var title: String {
+        switch self {
+        case .system: "System (SF Pro)"
+        case .serif: "Serif (New York)"
+        case .rounded: "Rounded (SF Pro Rounded)"
+        case .mono: "Monospaced (SF Mono)"
+        default: rawValue
+        }
+    }
+
+    /// The families this device has.
+    static var available: [NoteFontFamily] {
+        allCases.filter { family in
+            switch family {
+            case .system, .serif, .rounded, .mono: return true
+            default:
+                #if os(macOS)
+                return NSFontManager.shared.availableFontFamilies.contains(family.rawValue)
+                #else
+                return UIFont.familyNames.contains(family.rawValue)
+                #endif
+            }
+        }
+    }
+
+    /// The family's font at `size` and `weight`, before italics and the Bengali cascade are added.
+    func font(size: CGFloat, weight: PlatformFont.Weight) -> PlatformFont {
+        let system = PlatformFont.systemFont(ofSize: size, weight: weight)
+        #if os(macOS)
+        typealias Design = NSFontDescriptor.SystemDesign
+        #else
+        typealias Design = UIFontDescriptor.SystemDesign
+        #endif
+        let design: Design? = switch self {
+        case .system: nil
+        case .serif: .serif
+        case .rounded: .rounded
+        case .mono: .monospaced
+        default: nil
+        }
+        if self == .system { return system }
+        if let design {
+            guard let descriptor = system.fontDescriptor.withDesign(design) else { return system }
+            #if os(macOS)
+            return NSFont(descriptor: descriptor, size: size) ?? system
+            #else
+            return UIFont(descriptor: descriptor, size: size)
+            #endif
+        }
+        #if os(macOS)
+        let descriptor = NSFontDescriptor(fontAttributes: [.family: rawValue, .traits: [NSFontDescriptor.TraitKey.weight: weight.rawValue]])
+        return NSFont(descriptor: descriptor, size: size) ?? system
+        #else
+        let descriptor = UIFontDescriptor(fontAttributes: [.family: rawValue, .traits: [UIFontDescriptor.TraitKey.weight: weight.rawValue]])
+        return UIFont(descriptor: descriptor, size: size)
+        #endif
+    }
+}
+
+/// Fonts for note pages. Latin text uses the chosen family (`NoteFontFamily`, SF Pro by default) and Bengali the
+/// system's Bengali face (SF Bangla), put first in the font's cascade list at its own weight.
 enum NoteTypeface {
+    static let defaultSize: CGFloat = 15.5
+    static let defaultLineHeight: CGFloat = 1.7
+    static let sizes: ClosedRange<CGFloat> = 12...24
+    static let lineHeights: ClosedRange<CGFloat> = 1.2...2.4
+
     /// Body text size; headings and code are sized from it.
-    static let bodySize: CGFloat = 15.5
+    static var bodySize: CGFloat {
+        let value = UserDefaults.standard.double(forKey: PrefKey.noteFontSize)
+        return value > 0 ? min(max(value, sizes.lowerBound), sizes.upperBound) : defaultSize
+    }
+
+    static var family: NoteFontFamily {
+        UserDefaults.standard.string(forKey: PrefKey.noteFont).flatMap(NoteFontFamily.init) ?? .system
+    }
+
+    /// Line height as a multiple of the text size.
+    static var lineHeightMultiple: CGFloat {
+        let value = UserDefaults.standard.double(forKey: PrefKey.noteLineHeight)
+        return value > 0 ? min(max(value, lineHeights.lowerBound), lineHeights.upperBound) : defaultLineHeight
+    }
+
+    /// Changes whenever a typography setting does, so views built from these fonts know to build again.
+    static var signature: String { "\(family.rawValue)|\(bodySize)|\(lineHeightMultiple)" }
+
     static let bengaliFamily = "SF Bangla"
 
     private static var cache: [String: PlatformFont] = [:]
 
     static func platformFont(size: CGFloat, weight: PlatformFont.Weight = .regular,
                              italic: Bool = false, monospaced: Bool = false) -> PlatformFont {
-        let key = "\(size)|\(weight.rawValue)|\(italic)|\(monospaced)"
+        let family = monospaced ? NoteFontFamily.mono : family
+        let key = "\(family.rawValue)|\(size)|\(weight.rawValue)|\(italic)|\(monospaced)"
         if let font = cache[key] { return font }
 
-        var base = monospaced ? PlatformFont.monospacedSystemFont(ofSize: size, weight: weight) : PlatformFont.systemFont(ofSize: size, weight: weight)
+        var base = monospaced ? PlatformFont.monospacedSystemFont(ofSize: size, weight: weight) : family.font(size: size, weight: weight)
         var descriptor = base.fontDescriptor
         #if os(macOS)
         if italic { descriptor = descriptor.withSymbolicTraits(.italic) }
@@ -49,8 +140,29 @@ enum NoteTypeface {
         weight.rawValue >= PlatformFont.Weight.medium.rawValue ? weight : .medium
     }
 
-    /// Extra space between lines: the design's 1.65 line height, 1.85 for Bengali, which has taller glyphs.
+    /// A line's height in notes: the same for Latin and Bengali text, and for a wrapped line as for the next
+    /// paragraph's first, so text reads at one even rhythm (Bengali glyphs are taller, but get no extra room).
+    static func lineHeight(_ size: CGFloat) -> CGFloat {
+        (size * lineHeightMultiple).rounded()
+    }
+
+    /// The Latin font's own line height at `size`; SF Bangla's is taller, so it's never used for spacing.
+    static func naturalHeight(_ size: CGFloat, weight: PlatformFont.Weight = .regular, monospaced: Bool = false) -> CGFloat {
+        let font = monospaced ? PlatformFont.monospacedSystemFont(ofSize: size, weight: weight) : family.font(size: size, weight: weight)
+        #if os(macOS)
+        return ceil(font.ascender - font.descender + font.leading)
+        #else
+        return ceil(font.lineHeight)
+        #endif
+    }
+
+    /// Extra space between lines that brings the system font's line up to `lineHeight`.
     static func lineSpacing(size: CGFloat, bengali: Bool) -> CGFloat {
-        size * (bengali ? 0.62 : 0.42)
+        max(0, lineHeight(size) - naturalHeight(size))
+    }
+
+    /// Raises text set in a line `line` tall so it sits in the middle of the line instead of at the bottom.
+    static func baselineOffset(size: CGFloat, line: CGFloat, monospaced: Bool = false) -> CGFloat {
+        max(0, (line - naturalHeight(size, monospaced: monospaced)) / 2).rounded()
     }
 }

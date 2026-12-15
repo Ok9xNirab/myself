@@ -165,7 +165,7 @@ struct Note: Identifiable, Equatable, Codable, SyncRecord {
 
 struct NoteBlock: Identifiable, Equatable, Codable {
     enum Kind: String, Codable, CaseIterable, Identifiable {
-        case p, h1, h2, h3, bullet, num, todo, quote, code, math, table, image, hr
+        case p, h1, h2, h3, bullet, num, todo, toggle, quote, code, math, table, image, hr
 
         var id: Self { self }
 
@@ -178,6 +178,7 @@ struct NoteBlock: Identifiable, Equatable, Codable {
             case .bullet: "Bulleted list"
             case .num: "Numbered list"
             case .todo: "Checklist"
+            case .toggle: "Toggle list"
             case .quote: "Quote"
             case .code: "Code block"
             case .math: "Math block"
@@ -196,6 +197,7 @@ struct NoteBlock: Identifiable, Equatable, Codable {
             case .bullet: "list.bullet"
             case .num: "list.number"
             case .todo: "checklist"
+            case .toggle: "chevron.right.square"
             case .quote: "text.quote"
             case .code: "chevron.left.forwardslash.chevron.right"
             case .math: "sum"
@@ -215,6 +217,7 @@ struct NoteBlock: Identifiable, Equatable, Codable {
             case .bullet: "-"
             case .num: "1."
             case .todo: "[]"
+            case .toggle: "+"
             case .quote: ">"
             case .code: "```"
             case .math: "$$"
@@ -229,11 +232,17 @@ struct NoteBlock: Identifiable, Equatable, Codable {
         /// Blocks with a text view that the arrow keys and Backspace can move the caret into.
         var hasCaret: Bool { self != .image && self != .hr }
         /// Kinds that Return continues onto the next block.
-        var continues: Bool { self == .bullet || self == .num || self == .todo }
+        var continues: Bool { self == .bullet || self == .num || self == .todo || self == .toggle }
+        /// List items, which nest with `indent`.
+        var isList: Bool { continues }
     }
 
     var id: ID
     var kind: Kind
+    /// Nesting level (0 or nil = top level): a list item under another, or a block inside a toggle.
+    var indent: Int?
+    /// A toggle whose children (the blocks after it with a deeper `indent`) are folded away.
+    var collapsed: Bool?
     /// The line of markdown, code or LaTeX; an image block's caption.
     var text: String
     var lang: CodeLanguage?
@@ -248,6 +257,38 @@ struct NoteBlock: Identifiable, Equatable, Codable {
         self.lang = lang ?? (kind == .code ? .python : nil)
         self.done = done ?? (kind == .todo ? false : nil)
     }
+
+    var level: Int { max(0, indent ?? 0) }
+
+    private enum CodingKeys: String, CodingKey { case id, kind, text, lang, done, image, indent, collapsed, toggle }
+
+    /// A toggle is saved as a bullet with `toggle: true`, so versions from before toggles still read the note (they
+    /// show it as a bullet) instead of failing on an unknown kind.
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decode(ID.self, forKey: .id)
+        let raw = try c.decode(String.self, forKey: .kind)
+        kind = try c.decodeIfPresent(Bool.self, forKey: .toggle) == true ? .toggle : Kind(rawValue: raw) ?? .p
+        text = try c.decodeIfPresent(String.self, forKey: .text) ?? ""
+        lang = try c.decodeIfPresent(CodeLanguage.self, forKey: .lang)
+        done = try c.decodeIfPresent(Bool.self, forKey: .done)
+        image = try c.decodeIfPresent(String.self, forKey: .image)
+        indent = try c.decodeIfPresent(Int.self, forKey: .indent)
+        collapsed = try c.decodeIfPresent(Bool.self, forKey: .collapsed)
+    }
+
+    func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(id, forKey: .id)
+        try c.encode(kind == .toggle ? Kind.bullet.rawValue : kind.rawValue, forKey: .kind)
+        if kind == .toggle { try c.encode(true, forKey: .toggle) }
+        try c.encode(text, forKey: .text)
+        try c.encodeIfPresent(lang, forKey: .lang)
+        try c.encodeIfPresent(done, forKey: .done)
+        try c.encodeIfPresent(image, forKey: .image)
+        if level > 0 { try c.encode(level, forKey: .indent) }
+        if collapsed == true { try c.encode(true, forKey: .collapsed) }
+    }
 }
 
 extension NoteBlock {
@@ -255,10 +296,11 @@ extension NoteBlock {
     /// other blocks separated by a blank line. An image block gives its caption.
     static func markdown(_ blocks: [NoteBlock]) -> String {
         var out = ""
-        var number = 0
+        let numbers = listNumbers(blocks)
         for (i, block) in blocks.enumerated() {
-            number = block.kind == .num ? number + 1 : 0
-            let line = switch block.kind {
+            let number = numbers[i]
+            let pad = String(repeating: "    ", count: block.level)
+            let body = switch block.kind {
             case .p, .image: block.text
             case .h1: "# " + block.text
             case .h2: "## " + block.text
@@ -266,21 +308,53 @@ extension NoteBlock {
             case .bullet: "- " + block.text
             case .num: "\(number). " + block.text
             case .todo: "- [\(block.done == true ? "x" : " ")] " + block.text
+            case .toggle: "- " + block.text
             case .quote: "> " + block.text
             case .code: "```\(block.lang == .plaintext ? "" : block.lang?.rawValue ?? "")\n\(block.text)\n```"
             case .math: "$$\n\(block.text)\n$$"
             case .table: block.text
             case .hr: "---"
             }
-            if i > 0 { out += block.kind.continues && block.kind == blocks[i - 1].kind ? "\n" : "\n\n" }
+            let line = pad + body
+            if i > 0 { out += block.kind.isList && (blocks[i - 1].kind.isList || block.level > 0) ? "\n" : "\n\n" }
             out += line
         }
         return out
     }
 
+    /// Each numbered item's number: it counts up through the items at its level, and restarts after a block at a
+    /// shallower level or of another kind at the same level. Other blocks get 0.
+    static func listNumbers(_ blocks: [NoteBlock]) -> [Int] {
+        var counters: [Int] = []  // by level
+        return blocks.map { block in
+            let level = block.level
+            if counters.count > level + 1 { counters.removeLast(counters.count - level - 1) }
+            while counters.count <= level { counters.append(0) }
+            guard block.kind == .num else {
+                counters[level] = 0
+                return 0
+            }
+            counters[level] += 1
+            return counters[level]
+        }
+    }
+
+    /// Which blocks are folded away inside a collapsed toggle.
+    static func hiddenByToggles(_ blocks: [NoteBlock]) -> [Bool] {
+        var foldLevel: Int?  // the level of the collapsed toggle being skipped
+        return blocks.map { block in
+            if let level = foldLevel {
+                if block.level > level { return true }
+                foldLevel = nil
+            }
+            if block.kind == .toggle, block.collapsed == true { foldLevel = block.level }
+            return false
+        }
+    }
+
     /// Splits pasted markdown into blocks: headings, lists, checklists, quotes, fenced code, `$$` math and dividers
     /// become their kinds, runs of `|` lines tables, other lines paragraphs. Blank lines only separate.
-    /// Nested lists are flattened.
+    /// A list item indented under another (a tab, or two or more spaces per level) nests.
     static func blocks(fromMarkdown markdown: String) -> [NoteBlock] {
         let lines = markdown.replacingOccurrences(of: "\r\n", with: "\n").components(separatedBy: "\n")
         var blocks: [NoteBlock] = []
@@ -295,10 +369,38 @@ extension NoteBlock {
             i += 1
             return collected.joined(separator: "\n")
         }
+        /// Leading indentation widths seen on list lines, to turn spaces into levels.
+        var stops: [Int] = []
+        func level(_ raw: String) -> Int {
+            var width = 0
+            for ch in raw {
+                if ch == "\t" { width += 4 } else if ch == " " { width += 1 } else { break }
+            }
+            guard width > 1 else {
+                stops = []
+                return 0
+            }
+            while let last = stops.last, last > width { stops.removeLast() }
+            if stops.last != width { stops.append(width) }
+            return min(stops.count, 6)
+        }
         while i < lines.count {
-            let line = lines[i].trimmingCharacters(in: .whitespaces)
+            let raw = lines[i]
+            let line = raw.trimmingCharacters(in: .whitespaces)
             i += 1
             if line.isEmpty { continue }
+            let count = blocks.count
+            defer {
+                // List items keep their nesting; so does text under a nested item.
+                if blocks.count == count + 1, blocks[count].kind.isList || blocks[count].kind == .p {
+                    let depth = level(raw)
+                    if depth > 0, count > 0, blocks[count - 1].kind.isList || blocks[count - 1].level > 0 {
+                        blocks[count].indent = min(depth, blocks[count - 1].level + 1)
+                    }
+                } else if blocks.count > count {
+                    stops = []
+                }
+            }
             if line.hasPrefix("```") {
                 let lang = CodeLanguage(fence: String(line.dropFirst(3)))
                 blocks.append(NoteBlock(.code, body { $0.hasPrefix("```") }, lang: lang))
@@ -322,7 +424,7 @@ extension NoteBlock {
                 blocks.append(NoteBlock(.todo, String(m.2), done: m.1 != " "))
             } else if let m = line.wholeMatch(of: /[-*+]\s+(.*)/) {
                 blocks.append(NoteBlock(.bullet, String(m.1)))
-            } else if let m = line.wholeMatch(of: /\d+[.)]\s+(.*)/) {
+            } else if let m = line.wholeMatch(of: /[0-9]+[.)]\s+(.*)/) {
                 blocks.append(NoteBlock(.num, String(m.1)))
             } else if line.hasPrefix(">") {
                 let quote = line.dropFirst().trimmingCharacters(in: .whitespaces)

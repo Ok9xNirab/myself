@@ -124,7 +124,7 @@ enum Page: String, CaseIterable, Identifiable, Hashable {
     }
 }
 
-enum SettingsTab: Hashable { case appearance, features, system, iCloud, data }
+enum SettingsTab: Hashable { case appearance, typography, features, system, iCloud, data }
 
 enum NoteRequest: Equatable { case open(ID), new }
 
@@ -1482,7 +1482,9 @@ final class AppStore {
     }
     #endif
 
-    private static let appearanceKeys = [PrefKey.appearance, PrefKey.sidebarStyle, PrefKey.rowDensity, PrefKey.spaceTheme, PrefKey.themeAppearance, PrefKey.paperWidth]
+    private static let appearanceKeys = [PrefKey.appearance, PrefKey.sidebarStyle, PrefKey.rowDensity, PrefKey.spaceTheme, PrefKey.themeAppearance, PrefKey.paperWidth,
+                                                  PrefKey.noteFont, PrefKey.noteFontSize, PrefKey.noteLineHeight]
+    private static let numericKeys: Set<String> = [PrefKey.noteFontSize, PrefKey.noteLineHeight]
     private static let settingsSyncedAtKey = "settingsSyncedAt"
 
     /// This Mac's share of the synced settings: only the groups turned on under Settings › iCloud › Also sync.
@@ -1535,7 +1537,12 @@ final class AppStore {
         }
         if defaults.object(forKey: PrefKey.syncAppearance) as? Bool ?? true, let appearance = remote.appearance {
             for (key, value) in appearance where Self.appearanceKeys.contains(key) && defaults.string(forKey: key) != value {
-                defaults.set(value, forKey: key)
+                // Numbers travel as strings; @AppStorage reads a Double only from a number.
+                if Self.numericKeys.contains(key) {
+                    if let number = Double(value) { defaults.set(number, forKey: key) }
+                } else {
+                    defaults.set(value, forKey: key)
+                }
             }
         }
         if defaults.object(forKey: PrefKey.syncFeatures) as? Bool ?? true, let disabled = remote.disabledFeatures {

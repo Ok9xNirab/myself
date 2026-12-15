@@ -20,7 +20,7 @@ struct MarkdownGuideView: View {
     }
 
     private let sections: [Section] = [
-        Section(title: "Text", note: "Inside any text block. Select text first to wrap it with a shortcut.", rows: [
+        Section(title: "Text", note: "Anywhere in text. Select text first to wrap it with a shortcut.", rows: [
             Row(syntax: "**bold**", meaning: "Bold · ⌘B", example: "**bold**"),
             Row(syntax: "*italic*", meaning: "Italic · ⌘I", example: "*italic*"),
             Row(syntax: "~~strike~~", meaning: "Strikethrough · ⇧⌘X", example: "~~strike~~"),
@@ -30,27 +30,29 @@ struct MarkdownGuideView: View {
             Row(syntax: "$x^2$", meaning: "Inline LaTeX math · ⇧⌘M", example: "$x^2 + y^2$"),
             Row(syntax: "[[", meaning: "Link to another note · ⇧⌘L", example: nil),
         ]),
-        Section(title: "Blocks", note: "Type at the start of an empty line; the prefix turns the line into that block.", rows: [
-            Row(syntax: "# ", meaning: "Heading 1"),
+        Section(title: "Blocks", note: "Type at the start of a line; the line becomes that block as you type.", rows: [
+            Row(syntax: "# ", meaning: "Heading 1 (the # sits in the margin)"),
             Row(syntax: "## ", meaning: "Heading 2"),
             Row(syntax: "### ", meaning: "Heading 3"),
             Row(syntax: "- ", meaning: "Bulleted list (or * )"),
             Row(syntax: "1. ", meaning: "Numbered list"),
-            Row(syntax: "[ ] ", meaning: "Checklist (or [] )"),
+            Row(syntax: "- [ ] ", meaning: "Checklist; click the box or press ⌘↩ to tick it"),
+            Row(syntax: "+ ", meaning: "Toggle list: click the arrow to fold what's nested under it"),
             Row(syntax: "> ", meaning: "Quote"),
-            Row(syntax: "```", meaning: "Code block, with a language picker"),
-            Row(syntax: "$$", meaning: "LaTeX math block"),
+            Row(syntax: "``` ↩", meaning: "Code block (```python for highlighting)"),
+            Row(syntax: "$$ ↩", meaning: "LaTeX math block, drawn when the caret leaves it"),
             Row(syntax: "---", meaning: "Divider"),
-            Row(syntax: "| a | b |", meaning: "Table: paste lines like this; Tab moves to the next cell"),
-            Row(syntax: "/", meaning: "Block menu: /image, /table, /code…"),
+            Row(syntax: "| a | b |", meaning: "Table: drawn when the caret leaves it; Tab moves to the next cell"),
+            Row(syntax: "/", meaning: "Block menu: /image, /table, /toggle…"),
         ]),
         Section(title: "Editing", note: nil, rows: [
-            Row(syntax: "Esc", meaning: "Select the current block"),
-            Row(syntax: "⌘A  ⌘A", meaning: "Select the block's text, then every block"),
-            Row(syntax: "⌘C  ⌘X  ⌫", meaning: "Copy, cut or delete selected blocks as markdown"),
+            Row(syntax: "Tab  ⇧Tab", meaning: "Nest a line under the one above, or bring it back out"),
+            Row(syntax: "↩ on an empty item", meaning: "Out one level, then out of the list"),
+            Row(syntax: "⇧↩", meaning: "Line break inside the same block"),
+            Row(syntax: "Hide Markdown", meaning: "Page menu: markers show only on the line you're editing"),
             Row(syntax: "⇧⌘R", meaning: "Reader mode"),
             Row(syntax: "⌥⌘N", meaning: "New note"),
-            Row(syntax: "Paste", meaning: "Markdown splits into blocks; an image becomes an image block"),
+            Row(syntax: "Paste", meaning: "Markdown keeps its lists and nesting; an image becomes an image line"),
         ]),
     ]
 
@@ -60,7 +62,7 @@ struct MarkdownGuideView: View {
                 VStack(alignment: .leading, spacing: 6) {
                     Text("Markdown in Notes")
                         .font(.system(size: 24, weight: .bold))
-                    Text("Notes are written in markdown. Type the syntax and it renders when you leave the block.")
+                    Text("Notes are written in markdown, styled as you type. Markers stay visible but dimmed, unless Hide Markdown is on.")
                         .font(.system(size: 13))
                         .foregroundStyle(Palette.ink2)
                 }

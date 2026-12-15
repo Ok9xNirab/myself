@@ -1,7 +1,7 @@
 import SwiftUI
 import UniformTypeIdentifiers
 
-/// Settings window (⌘,): Appearance, Features, System (macOS), iCloud and Data tabs.
+/// Settings window (⌘,): Appearance, Typography, Features, System (macOS), iCloud and Data tabs.
 struct SettingsView: View {
     @Environment(AppStore.self) private var store
 
@@ -9,6 +9,7 @@ struct SettingsView: View {
         @Bindable var store = store
         TabView(selection: $store.settingsTab) {
             Tab("Appearance", systemImage: "paintbrush", value: .appearance) { AppearanceSettings() }
+            Tab("Typography", systemImage: "textformat", value: .typography) { TypographySettings() }
             Tab("Features", systemImage: "square.grid.2x2", value: .features) { FeatureSettings() }
             #if os(macOS)
             Tab("System", systemImage: "gearshape", value: .system) { SystemSettings() }
@@ -79,6 +80,88 @@ private struct AppearanceSettings: View {
         }
         .formStyle(.grouped)
         .fixedSize(horizontal: false, vertical: true)
+    }
+}
+
+// MARK: Typography
+
+/// Settings › Typography: the font, size and line height of notes, in the editor, reader mode and PDFs.
+private struct TypographySettings: View {
+    @AppStorage(PrefKey.noteFont) private var family = NoteFontFamily.system.rawValue
+    @AppStorage(PrefKey.noteFontSize) private var size = Double(NoteTypeface.defaultSize)
+    @AppStorage(PrefKey.noteLineHeight) private var lineHeight = Double(NoteTypeface.defaultLineHeight)
+
+    private var isDefault: Bool {
+        family == NoteFontFamily.system.rawValue && size == Double(NoteTypeface.defaultSize) && lineHeight == Double(NoteTypeface.defaultLineHeight)
+    }
+
+    var body: some View {
+        Form {
+            Section {
+                fields
+            } header: {
+                Text("Note text")
+            } footer: {
+                Text("Used by the note editor, reader mode and PDF export. Bengali text is always set in SF Bangla.")
+                    .font(.system(size: 11)).foregroundStyle(.secondary)
+            }
+            Section("Preview") { preview }
+        }
+        .formStyle(.grouped)
+        .fixedSize(horizontal: false, vertical: true)
+    }
+
+    @ViewBuilder private var fields: some View {
+            Picker("Font", selection: $family) {
+                ForEach(NoteFontFamily.available) { Text($0.title).tag($0.rawValue) }
+            }
+            .pickerStyle(.menu)
+            LabeledContent {
+                HStack(spacing: 10) {
+                    Slider(value: $size, in: Double(NoteTypeface.sizes.lowerBound)...Double(NoteTypeface.sizes.upperBound), step: 0.5)
+                    Text("\(size.formatted(.number.precision(.fractionLength(0...1)))) pt")
+                        .monospacedDigit()
+                        .frame(width: 48, alignment: .trailing)
+                }
+            } label: {
+                Text("Size")
+            }
+            LabeledContent {
+                HStack(spacing: 10) {
+                    Slider(value: $lineHeight, in: Double(NoteTypeface.lineHeights.lowerBound)...Double(NoteTypeface.lineHeights.upperBound), step: 0.05)
+                    Text("\(lineHeight.formatted(.number.precision(.fractionLength(2))))\u{00D7}")
+                        .monospacedDigit()
+                        .frame(width: 48, alignment: .trailing)
+                }
+            } label: {
+                Text("Line height")
+                Text("Wrapped lines and new lines get the same height.")
+            }
+            LabeledContent("") {
+                Button("Restore Defaults") {
+                    family = NoteFontFamily.system.rawValue
+                    size = Double(NoteTypeface.defaultSize)
+                    lineHeight = Double(NoteTypeface.defaultLineHeight)
+                }
+                .disabled(isDefault)
+            }
+    }
+
+    /// Two paragraphs, Latin and Bengali, set the way a note sets them.
+    private var preview: some View {
+        let _ = (family, size, lineHeight)  // redraw on every change
+        let fontSize = NoteTypeface.bodySize
+        let spacing = max(0, NoteTypeface.lineHeight(fontSize) - NoteTypeface.naturalHeight(fontSize))
+        return VStack(alignment: .leading, spacing: 8) {
+            Text("The quick brown fox jumps over the lazy dog, and the line below shows how a wrapped paragraph sits.")
+            Text("বাংলার সবচেয়ে কাছের \"সহোদর\" ভাষা। শহীদুল্লাহ্‌র চিত্রে অসমিয়া আর বাংলা একই শাখার।")
+        }
+        .font(NoteTypeface.font(size: fontSize))
+        .lineSpacing(spacing)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(12)
+        .background(Palette.surface, in: RoundedRectangle(cornerRadius: 8))
+        .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(Palette.border))
     }
 }
 

@@ -9,6 +9,10 @@ enum PrefKey {
     static let themeAppearance = "themeAppearance" // ThemeAppearance raw value: match the system, or let the theme decide
     static let paperWidth = "paperWidth"          // PaperWidth raw value
     static let noteSidebar = "showNoteSidebar"    // the note editor's side rail (outline, links), when it fits
+    static let hideMarkdown = "noteHideMarkdown"  // markdown markers show only on the block with the caret
+    static let noteFont = "noteFont"              // NoteFontFamily raw value
+    static let noteFontSize = "noteFontSize"      // body text size in points (Double)
+    static let noteLineHeight = "noteLineHeight"  // line height as a multiple of the text size (Double)
     static let iCloudSync = "iCloudSync"
     static let autoSync = "iCloudAutoSync"        // off: sync only on ⌘S (Sync Now)
     static let syncFeatures = "syncFeatureVisibility"

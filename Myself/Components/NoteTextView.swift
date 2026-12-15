@@ -318,24 +318,6 @@ final class NoteNSTextView: NSTextView {
         return true
     }
 
-    func wrap(_ before: String, _ after: String, placeholder: String) {
-        let ns = string as NSString
-        let r = selectedRange()
-        let b = (before as NSString).length, a = (after as NSString).length
-        if r.location >= b, NSMaxRange(r) + a <= ns.length,
-           ns.substring(with: NSRange(location: r.location - b, length: b)) == before,
-           ns.substring(with: NSRange(location: NSMaxRange(r), length: a)) == after {
-            let inner = ns.substring(with: r)
-            let outer = NSRange(location: r.location - b, length: r.length + b + a)
-            insertText(inner, replacementRange: outer)
-            setSelectedRange(NSRange(location: outer.location, length: r.length))
-            return
-        }
-        let inner = r.length > 0 ? ns.substring(with: r) : placeholder
-        insertText(before + inner + after, replacementRange: r)
-        setSelectedRange(NSRange(location: r.location + b, length: (inner as NSString).length))
-    }
-
     override func draw(_ dirtyRect: NSRect) {
         super.draw(dirtyRect)
         guard string.isEmpty, !placeholder.isEmpty, let font else { return }

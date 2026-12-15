@@ -68,41 +68,52 @@ enum NoteReaderText {
         ])
         paragraph(meta, style(lineSpacing: 0, after: 20))
 
-        var number = 0
-        for block in note.blocks {
-            number = block.kind == .num ? number + 1 : 0
+        let numbers = NoteBlock.listNumbers(note.blocks)
+        // Exports show what's folded inside toggles; reader mode keeps it folded, as the editor does.
+        let folded = absoluteDates ? Array(repeating: false, count: note.blocks.count) : NoteBlock.hiddenByToggles(note.blocks)
+        for (index, block) in note.blocks.enumerated() {
+            if folded[index] { continue }
+            let number = numbers[index]
             let bengali = NoteText.hasBengali(block.text)
+            /// Nesting: list items and the blocks inside a toggle move right by a level each.
+            let nest = CGFloat(block.level) * NoteMetrics.indent
             switch block.kind {
             case .p, .quote:
                 let spacing = NoteTypeface.lineSpacing(size: size, bengali: bengali)
                 let color = block.kind == .quote ? PlatformColor.secondaryLabelCompat : PlatformColor.labelCompat
-                var paragraphStyle = style(lineSpacing: spacing, after: 6, lineHeight: lineHeight(size))
+                var paragraphStyle = style(lineSpacing: spacing, after: 8, indent: nest, lineHeight: lineHeight(size))
                 #if os(macOS)
-                if block.kind == .quote { paragraphStyle = style(lineSpacing: spacing, after: 0, lineHeight: lineHeight(size), block: quoteBlock(width)) }
+                if block.kind == .quote { paragraphStyle = style(lineSpacing: spacing, after: 0, lineHeight: lineHeight(size), block: quoteBlock(width - nest, nest: nest)) }
                 #else
-                if block.kind == .quote { paragraphStyle = style(lineSpacing: spacing, after: 6, indent: 14, lineHeight: lineHeight(size)) }
+                if block.kind == .quote { paragraphStyle = style(lineSpacing: spacing, after: 6, indent: 14 + nest, lineHeight: lineHeight(size)) }
                 #endif
                 paragraph(inline(block.text, size: size, weight: .regular, color: color), paragraphStyle)
             case .h1, .h2, .h3:
-                let (scale, weight, before): (CGFloat, PlatformFont.Weight, CGFloat) = switch block.kind {
-                case .h1: (1.6, .bold, 20)
-                case .h2: (1.28, .semibold, 16)
-                default: (1.06, .semibold, 10)
-                }
-                let textSize = size * scale
+                let metrics = NoteMetrics.text(block.kind)
+                let (weight, before) = (metrics.weight, metrics.before)
+                let textSize = metrics.size
                 let heading = inline(block.text, size: textSize, weight: weight, color: .labelCompat)
                 heading.addAttribute(headingKey, value: block.id, range: NSRange(location: 0, length: heading.length))
+                let natural = lineHeight(textSize, weight: weight)
                 paragraph(heading,
-                          style(lineSpacing: textSize * (bengali ? 0.3 : 0.15), before: before, after: 6, lineHeight: lineHeight(textSize, weight: weight)))
-            case .bullet, .num, .todo:
+                          style(lineSpacing: max(0, metrics.line - natural), before: before, after: metrics.after + 2, indent: nest, lineHeight: natural))
+            case .bullet, .num, .todo, .toggle:
                 let done = block.kind == .todo && block.done == true
                 let markerFont = PlatformFont.systemFont(ofSize: size)
                 let line: NSMutableAttributedString
                 // Laid out like the editor: a bullet centred in 18 pt, a number right-aligned in 22 pt (wider when the
                 // number needs it, so "10." can't overrun the text's tab stop and wrap), then 6 pt before the text.
                 var marker: NSTextTab?
-                var indent: CGFloat = 24
-                if block.kind == .todo {
+                var indent: CGFloat = NoteMetrics.marker
+                if block.kind == .toggle {
+                    let arrow = NSMutableAttributedString(string: block.collapsed == true ? "\u{25B8}" : "\u{25BE}", attributes: [
+                        .font: PlatformFont.systemFont(ofSize: size * 0.85), .foregroundColor: PlatformColor.secondaryLabelCompat,
+                    ])
+                    marker = NSTextTab(textAlignment: .center, location: 9)
+                    line = NSMutableAttributedString(string: "\t", attributes: [.font: markerFont])
+                    line.append(arrow)
+                    line.append(NSAttributedString(string: "\t", attributes: [.font: markerFont]))
+                } else if block.kind == .todo {
                     // The editor's checkbox, centred on the text's x-height.
                     let box = checkbox(done)
                     let attachment = NSTextAttachment()
@@ -112,15 +123,15 @@ enum NoteReaderText {
                     line.append(NSAttributedString(string: "\t", attributes: [.font: markerFont]))
                 } else if block.kind == .bullet {
                     marker = NSTextTab(textAlignment: .center, location: 9)
-                    line = NSMutableAttributedString(string: "\t•\t", attributes: [
-                        .font: markerFont, .foregroundColor: PlatformColor.secondaryLabelCompat,
+                    line = NSMutableAttributedString(string: ["\t•\t", "\t◦\t", "\t▪\t"][block.level % 3], attributes: [
+                        .font: markerFont, .foregroundColor: PlatformColor.controlAccentCompat,
                     ])
                 } else {
                     let digits = PlatformFont.monospacedDigitSystemFont(ofSize: size, weight: .regular)
                     let label = "\(number)."
-                    let end = max(22, ceil((label as NSString).size(withAttributes: [.font: digits]).width))
+                    let end = max(20, ceil((label as NSString).size(withAttributes: [.font: digits]).width))
                     marker = NSTextTab(textAlignment: .right, location: end)
-                    indent = end + 6
+                    indent = max(NoteMetrics.marker, end + 6)
                     line = NSMutableAttributedString(string: "\t\(label)\t", attributes: [
                         .font: digits, .foregroundColor: PlatformColor.secondaryLabelCompat,
                     ])
@@ -130,8 +141,9 @@ enum NoteReaderText {
                     text.addAttribute(.strikethroughStyle, value: NSUnderlineStyle.single.rawValue, range: NSRange(location: 0, length: text.length))
                 }
                 line.append(text)
-                paragraph(line, style(lineSpacing: NoteTypeface.lineSpacing(size: size, bengali: bengali), after: 4, indent: indent, tab: indent, marker: marker,
-                                      lineHeight: lineHeight(size)))
+                if let tab = marker { marker = NSTextTab(textAlignment: tab.alignment, location: tab.location + nest) }
+                paragraph(line, style(lineSpacing: NoteTypeface.lineSpacing(size: size, bengali: bengali), after: 3, indent: indent + nest, tab: indent + nest,
+                                      marker: marker, lineHeight: lineHeight(size), lead: nest))
             case .code:
                 let code = NSMutableAttributedString(string: block.text.isEmpty ? " " : block.text, attributes: [
                     .font: NoteTypeface.platformFont(size: 12.5, monospaced: true), .foregroundColor: PlatformColor.labelCompat,
@@ -267,7 +279,7 @@ enum NoteReaderText {
     }
 
     private static func style(lineSpacing: CGFloat, before: CGFloat = 0, after: CGFloat, indent: CGFloat = 0, tab: CGFloat? = nil, marker: NSTextTab? = nil,
-                              lineHeight: CGFloat? = nil, alignment: NSTextAlignment = .natural, block: AnyObject? = nil) -> NSParagraphStyle {
+                              lineHeight: CGFloat? = nil, alignment: NSTextAlignment = .natural, block: AnyObject? = nil, lead: CGFloat = 0) -> NSParagraphStyle {
         let style = NSMutableParagraphStyle()
         if let lineHeight {
             style.minimumLineHeight = lineHeight
@@ -284,7 +296,7 @@ enum NoteReaderText {
         style.alignment = alignment
         style.headIndent = indent
         // A list marker either sits on its own tab stop (the line starts with a tab) or 4 pt in.
-        style.firstLineHeadIndent = tab == nil ? indent : marker == nil ? 4 : 0
+        style.firstLineHeadIndent = tab == nil ? indent : marker == nil ? 4 + lead : 0
         if let tab { style.tabStops = (marker.map { [$0] } ?? []) + [NSTextTab(textAlignment: .natural, location: tab)] }
         #if os(macOS)
         if let block = block as? NSTextBlock { style.textBlocks = [block] }
@@ -320,10 +332,11 @@ enum NoteReaderText {
         }
     }
 
-    private static var codeBackground: PlatformColor { .dynamic(light: 0xF6F6F8, dark: 0x202023) }
+    private static var codeBackground: PlatformColor { codeBackgroundColor }
+    static var codeBackgroundColor: PlatformColor { .dynamic(light: 0xF6F6F8, dark: 0x202023) }
 
     /// LaTeX images are black templates; draw them in the label colour, resolved for the current appearance.
-    private static func tinted(_ image: PlatformImage) -> PlatformImage {
+    static func tinted(_ image: PlatformImage) -> PlatformImage {
         #if os(macOS)
         NSImage(size: image.size, flipped: false) { rect in
             image.draw(in: rect)
@@ -337,7 +350,7 @@ enum NoteReaderText {
     }
 
     /// The editor's `TodoBox`: a rounded square, filled with the accent colour and ticked when done.
-    private static func checkbox(_ done: Bool) -> PlatformImage {
+    static func checkbox(_ done: Bool) -> PlatformImage {
         let side: CGFloat = 15
         #if os(macOS)
         return NSImage(size: NSSize(width: side, height: side), flipped: false) { rect in
@@ -402,8 +415,9 @@ enum NoteReaderText {
         return cell
     }
 
-    private static func quoteBlock(_ width: CGFloat) -> NSTextBlock {
+    private static func quoteBlock(_ width: CGFloat, nest: CGFloat = 0) -> NSTextBlock {
         let block = NSTextBlock()
+        if nest > 0 { block.setWidth(nest, type: .absoluteValueType, for: .margin, edge: .minX) }
         block.setWidth(3, type: .absoluteValueType, for: .border, edge: .minX)
         block.setBorderColor(.separatorColor, for: .minX)
         block.setWidth(11, type: .absoluteValueType, for: .padding, edge: .minX)
@@ -422,6 +436,51 @@ enum NoteReaderText {
     }
     #endif
 }
+
+#if os(macOS)
+extension NoteReaderText {
+    /// A table block drawn as a picture `width` points wide at most, for the editor to show in place of its markdown.
+    /// The picture draws itself again in each appearance, so its colours follow light and dark mode.
+    static func tableImage(_ markdown: String, width: CGFloat, isKnownNote: @escaping (ID) -> Bool) -> NSImage? {
+        let table = NoteTable(markdown)
+        guard table.columnCount > 0 else { return nil }
+        let size = NoteTypeface.bodySize
+        let cellSize = size * 0.93
+        let text = NSMutableAttributedString()
+        let grid = tableGrid(table, width: width)
+        for (r, row) in ([table.header] + table.rows).enumerated() {
+            for (c, cell) in row.enumerated() {
+                let line = inline(NoteTable.display(cell), size: cellSize, weight: r == 0 ? .semibold : .regular, color: .labelCompat, isKnownNote: isKnownNote)
+                if line.length == 0 { line.append(NSAttributedString(string: " ", attributes: [.font: PlatformFont.systemFont(ofSize: cellSize)])) }
+                line.append(NSAttributedString(string: "\n"))
+                line.addAttribute(.paragraphStyle, value: style(lineSpacing: NoteTypeface.lineSpacing(size: cellSize, bengali: NoteText.hasBengali(cell)), after: 0,
+                                                                lineHeight: lineHeight(cellSize), alignment: alignment(table.alignments[c]),
+                                                                block: tableCell(grid, row: r, column: c)),
+                                  range: NSRange(location: 0, length: line.length))
+                text.append(line)
+            }
+        }
+        let storage = NSTextStorage(attributedString: text)
+        let layout = NSLayoutManager()
+        let container = NSTextContainer(size: NSSize(width: width, height: .greatestFiniteMagnitude))
+        container.lineFragmentPadding = 2
+        layout.addTextContainer(container)
+        storage.addLayoutManager(layout)
+        layout.ensureLayout(for: container)
+        let used = layout.usedRect(for: container)
+        guard used.height > 0 else { return nil }
+        let imageSize = NSSize(width: min(width, ceil(used.maxX) + 1), height: ceil(used.maxY) + 1)
+        return NSImage(size: imageSize, flipped: true) { _ in
+            // The storage owns the layout manager, so the image keeps it alive.
+            _ = storage
+            let glyphs = layout.glyphRange(for: container)
+            layout.drawBackground(forGlyphRange: glyphs, at: .zero)
+            layout.drawGlyphs(forGlyphRange: glyphs, at: .zero)
+            return true
+        }
+    }
+}
+#endif
 
 extension PlatformColor {
     static var tertiaryLabelCompat: PlatformColor {
@@ -454,6 +513,8 @@ struct NoteReaderView: NSViewRepresentable {
     var onHoverNote: (ID?, CGRect) -> Void
     /// Where each heading starts in the view, by block ID, reported after every rebuild.
     var onHeadings: ([ID: CGFloat]) -> Void = { _ in }
+    /// The typography settings it was built with; a change builds the note again.
+    var typography = NoteTypeface.signature
 
     func makeCoordinator() -> Coordinator { Coordinator() }
 
@@ -478,7 +539,11 @@ struct NoteReaderView: NSViewRepresentable {
     func updateNSView(_ view: NSTextView, context: Context) {
         context.coordinator.parent = self
         // Before the view has a width, `setFrameSize` builds the text; building it here too would be wasted.
-        if context.coordinator.width > 0, context.coordinator.built != note { context.coordinator.rebuild(view) }
+        if context.coordinator.typography != typography {
+            context.coordinator.typography = typography
+            context.coordinator.forget()
+            if context.coordinator.width > 0 { context.coordinator.rebuild(view) }
+        } else if context.coordinator.width > 0, context.coordinator.built != note { context.coordinator.rebuild(view) }
     }
 
     /// Measures in the coordinator's own text system, so SwiftUI's probes at other widths never change the view.
@@ -544,6 +609,7 @@ struct NoteReaderView: NSViewRepresentable {
     final class Coordinator: NSObject, NSTextViewDelegate, NSLayoutManagerDelegate {
         var parent: NoteReaderView?
         var built: Note?
+        var typography = NoteTypeface.signature
         /// The view's width; 0 until it's first laid out.
         var width: CGFloat = 0
         /// The note's text and height at each width it was built for. Opening a note measures it at the width it's
@@ -561,6 +627,13 @@ struct NoteReaderView: NSViewRepresentable {
             return container
         }()
         private let measureStorage = NSTextStorage()
+
+        /// Drops the measured text, for new typography.
+        func forget() {
+            cached = nil
+            strings = [:]
+            heights = [:]
+        }
 
         /// Drops the cache when the note changed.
         private func use(_ note: Note) {
@@ -648,6 +721,7 @@ struct NoteReaderView: UIViewRepresentable {
     /// macOS only: touch has no hover.
     var onHoverNote: (ID?, CGRect) -> Void
     var onHeadings: ([ID: CGFloat]) -> Void = { _ in }
+    var typography = NoteTypeface.signature
 
     func makeCoordinator() -> Coordinator { Coordinator() }
 
@@ -665,7 +739,10 @@ struct NoteReaderView: UIViewRepresentable {
 
     func updateUIView(_ view: UITextView, context: Context) {
         context.coordinator.parent = self
-        if context.coordinator.built != note { context.coordinator.rebuild(view) }
+        if context.coordinator.built != note || context.coordinator.typography != typography {
+            context.coordinator.typography = typography
+            context.coordinator.rebuild(view)
+        }
     }
 
     func sizeThatFits(_ proposal: ProposedViewSize, uiView view: UITextView, context: Context) -> CGSize? {
@@ -680,6 +757,7 @@ struct NoteReaderView: UIViewRepresentable {
     final class Coordinator: NSObject, UITextViewDelegate {
         var parent: NoteReaderView?
         var built: Note?
+        var typography = NoteTypeface.signature
         var width: CGFloat = 360
 
         func rebuild(_ view: UITextView) {
