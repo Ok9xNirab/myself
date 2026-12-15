@@ -585,6 +585,8 @@ extension SelfTest {
         let md = """
         Intro paragraph with **bold**, *italic*, `code`, ==highlight== and a [link](https://example.com). Math $x^2 + y^2$ inline. This line is long enough to wrap onto a second line so the line height can be compared.
         ## Heading two
+        Update a prior belief $P(A)$ after observing evidence $B$, off the caret's block.
+        A lone variable $x$ and $n$ in a line that stays its normal height.
         - First bullet that is long enough to wrap onto the next line so wrapped spacing shows clearly here.
           - Nested bullet
             - Third level

@@ -345,7 +345,10 @@ final class NoteLayoutManager: NSLayoutManager, NSLayoutManagerDelegate {
             let fragment = lineFragmentRect(forGlyphAt: index, effectiveRange: nil)
             let used = lineFragmentUsedRect(forGlyphAt: index, effectiveRange: nil)
             let location = self.location(forGlyphAt: index)
-            let offset = storage.attribute(.baselineOffset, at: range.location, effectiveRange: nil) as? CGFloat ?? 0
+            // Inline math is a box as tall as its picture, so the line is laid out around it and its location is
+            // already on the text's baseline; other glyphs are raised by the line's baseline offset.
+            let isMath = if case .math = glyph.kind { true } else { false }
+            let offset = isMath ? 0 : storage.attribute(.baselineOffset, at: range.location, effectiveRange: nil) as? CGFloat ?? 0
             let font = storage.attribute(.font, at: range.location, effectiveRange: nil) as? NSFont ?? .systemFont(ofSize: NoteTypeface.bodySize)
             glyph.draw(x: origin.x + fragment.minX + location.x, baseline: origin.y + fragment.minY + location.y - offset,
                        line: used.offsetBy(dx: origin.x, dy: origin.y), xHeight: font.xHeight)
