@@ -2024,8 +2024,10 @@ enum NoteInline {
             (.math, re(#"(?<![\\$])\$([^$\n]+)\$(?!\$)"#)),
             (.noteLink, re(#"\[\[([^\]|\n]+)(\|[\w-]+)\]\]"#)),
             (.link, re(#"(?<!\[)\[([^\[\]\n]+)\]\((https?://[^)\s]+)\)"#)),
-            (.bold, re(#"\*\*(?=\S)([^\n]+?)(?<=\S)\*\*"#)),
-            (.italic, re(#"(?<![*\w])\*(?=[^\s*])([^*\n]+?)(?<=[^\s*])\*(?![*\w])"#)),
+            // Bold closes on the last two stars of a run, so `***both***` and `**bold *italic***` leave the
+            // single star to italic, whose stars may touch a bold marker's but not stand alone beside another.
+            (.bold, re(#"\*\*(?=\S)([^\n]+?)(?<=\S)\*\*(?!\*)"#)),
+            (.italic, re(#"(?<!\w)(?<!(?<!\*)\*)\*(?=[^\s*])([^*\n]+?)(?<=[^\s*])\*(?!\*(?!\*))(?!\w)"#)),
             (.strike, re(#"~~(?=\S)([^\n]+?)(?<=\S)~~"#)),
             (.highlight, re(#"==(?=\S)([^\n]+?)(?<=\S)=="#)),
         ]

@@ -107,6 +107,17 @@ enum SelfTest {
         check(NoteMarkdown.parse("a [[Plato|np_pl]] b") == [.text("a ", [], link: nil, note: nil), .text("Plato", [], link: nil, note: "np_pl"), .text(" b", [], link: nil, note: nil)],
               "links: parse gave \(NoteMarkdown.parse("a [[Plato|np_pl]] b"))")
         check(NoteMarkdown.parse("[[**Bold**|x1]]") == [.text("Bold", [.bold], link: nil, note: "x1")], "links: markdown in a label")
+        check(NoteMarkdown.parse("***Six Books*** (১৫৭৬)") == [.text("Six Books", [.bold, .italic], link: nil, note: nil), .text(" (১৫৭৬)", [], link: nil, note: nil)],
+              "markdown: bold italic parsed as \(NoteMarkdown.parse("***Six Books*** (১৫৭৬)"))")
+        check(NoteMarkdown.parse("**bold *it***") == [.text("bold ", [.bold], link: nil, note: nil), .text("it", [.bold, .italic], link: nil, note: nil)],
+              "markdown: italic closing bold parsed as \(NoteMarkdown.parse("**bold *it***"))")
+        #if os(macOS)
+        do {
+            let source = "***Six Books*** and **bold *it***" as NSString
+            let spans = NoteInline.spans(source, NSRange(location: 0, length: source.length)).map { "\($0.kind):\(source.substring(with: $0.inner))" }
+            check(Set(spans) == ["bold:*Six Books*", "italic:Six Books", "bold:bold *it*", "italic:it"], "editor: bold italic spans \(spans)")
+        }
+        #endif
         for text in ["[[", "[[no id]]", "[[|x]]", "[[a|]]", "[[a|b]", "[x](https://a.b)"] {
             check(NoteMarkdown.linkIDs(text).isEmpty, "links: \(text) isn't a link")
         }
@@ -646,6 +657,7 @@ extension SelfTest {
         ২. ভাষাবংশ অনুযায়ী (লিখিত উত্তরে এই শ্রেণিবিভাগ দিন)
         - **অসমিয়া, ওড়িয়া:** বাংলার সবচেয়ে কাছের "সহোদর" ভাষা। শহীদুল্লাহ্‌র চিত্রে অসমিয়া (আসামী) আর বাংলা একই বঙ্গ-কামরূপী শাখার।
         - **নেপালি:** ইন্দো-আর্য, তবে ভিন্ন (পাহাড়ি) শাখার।
+        - **Sovereignty** শব্দ ও ধারণার প্রবক্তা: **জাঁ বোঁদা (Jean Bodin)**, গ্রন্থ ***Six Books of the Commonwealth*** (১৫৭৬)।
         ```python
         def f(x):
             return x * 2

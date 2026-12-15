@@ -117,7 +117,9 @@ enum NoteMarkdown {
                 continue
             }
             for (marker, flag) in pairs where i + 1 < range.upperBound && c[i] == marker[0] && c[i + 1] == marker[1] {
-                if let j = find(marker, from: i + 2), j > i + 2 {
+                if var j = find(marker, from: i + 2), j > i + 2 {
+                    // A pair closes on the last two of a run of its character: `***both***`, `**bold *italic***`.
+                    while j + 2 < range.upperBound, c[j + 2] == marker[0] { j += 1 }
                     flush()
                     out += parse(c, (i + 2)..<j, style: style.union(flag), link: link, note: note)
                     i = j + 2

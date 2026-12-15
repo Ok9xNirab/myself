@@ -92,11 +92,18 @@ enum NoteReaderText {
                 let color = block.kind == .quote ? NoteInk.quote : NoteInk.text
                 var paragraphStyle = style(lineSpacing: spacing, after: 8, indent: nest, lineHeight: lineHeight(size))
                 #if os(macOS)
-                if block.kind == .quote { paragraphStyle = style(lineSpacing: spacing, after: 0, lineHeight: lineHeight(size), block: quoteBlock(width - nest, nest: nest)) }
+                if block.kind == .quote {
+                    paragraphStyle = style(lineSpacing: spacing, after: 0, lineHeight: lineHeight(size), block: quoteBlock(width - nest, nest: nest, spacing: spacing))
+                }
                 #else
                 if block.kind == .quote { paragraphStyle = style(lineSpacing: spacing, after: 6, indent: 14 + nest, lineHeight: lineHeight(size)) }
                 #endif
                 paragraph(inline(block.text, size: size, weight: .regular, color: color), paragraphStyle)
+                #if os(macOS)
+                // Reader text sits at the top of its lines, with the line spacing under it, where the editor centres
+                // it; the quote's text is centred beside its bar, so the half line it moves up is made up after it.
+                if block.kind == .quote { spacer(NoteMetrics.text(.quote).after + (spacing / 2).rounded(.down)) }
+                #endif
             case .h1, .h2, .h3:
                 let metrics = NoteMetrics.text(block.kind)
                 let (weight, before) = (metrics.weight, metrics.before)
@@ -472,14 +479,19 @@ enum NoteReaderText {
         return cell
     }
 
-    private static func quoteBlock(_ width: CGFloat, nest: CGFloat = 0) -> NSTextBlock {
+    /// A quote: a bar beside text that sits in the middle of its lines (`spacing` is their line spacing, which the
+    /// block's last line leaves out), spaced from its neighbours as in the editor (the space after it is a spacer line).
+    private static func quoteBlock(_ width: CGFloat, nest: CGFloat = 0, spacing: CGFloat) -> NSTextBlock {
         let block = NSTextBlock()
+        let metrics = NoteMetrics.text(.quote)
         if nest > 0 { block.setWidth(nest, type: .absoluteValueType, for: .margin, edge: .minX) }
         block.setWidth(3, type: .absoluteValueType, for: .border, edge: .minX)
         block.setBorderColor(.separatorColor, for: .minX)
         block.setWidth(11, type: .absoluteValueType, for: .padding, edge: .minX)
-        block.setWidth(4, type: .absoluteValueType, for: .margin, edge: .minY)
-        block.setWidth(8, type: .absoluteValueType, for: .margin, edge: .maxY)
+        block.setWidth((spacing / 2).rounded(.down), type: .absoluteValueType, for: .padding, edge: .minY)
+        block.setWidth((spacing / 2).rounded(.up), type: .absoluteValueType, for: .padding, edge: .maxY)
+        // The line before already has the spacing under it that the editor splits around a line.
+        block.setWidth(max(0, metrics.before - (spacing / 2).rounded(.down)), type: .absoluteValueType, for: .margin, edge: .minY)
         return sized(block, width: width, inset: 3 + 11)
     }
 
