@@ -182,16 +182,24 @@ enum NoteReaderText {
                 let table = NoteTable(block.text)
                 let cellSize = size * 0.93
                 #if os(macOS)
-                // Each cell is a paragraph in its own NSTextTableBlock.
+                // Each cell is a paragraph in its own NSTextTableBlock. Column widths are set (the editor's picture uses
+                // the same ones): AppKit's automatic table layout put a cell in the wrong column with Bengali text.
                 let grid = tableGrid(table, width: width, drawsBorders: absoluteDates)
-                spacer(8)
-                for (r, row) in ([table.header] + table.rows).enumerated() {
-                    for (c, cell) in row.enumerated() {
-                        let text = inline(NoteTable.display(cell), size: cellSize, weight: r == 0 ? .semibold : .regular, color: NoteInk.text)
+                let rows = [table.header] + table.rows
+                let texts = rows.enumerated().map { r, row in
+                    row.map { cell in
+                        let text = inline(splitVowelsDecomposed(NoteTable.display(cell)), size: cellSize, weight: r == 0 ? .semibold : .regular, color: NoteInk.text)
                         if text.length == 0 { text.append(NSAttributedString(string: " ", attributes: [.font: PlatformFont.systemFont(ofSize: cellSize)])) }
-                        paragraph(text, style(lineSpacing: NoteTypeface.lineSpacing(size: cellSize, bengali: NoteText.hasBengali(cell)), after: 0,
-                                              lineHeight: lineHeight(cellSize), alignment: alignment(table.alignments[c]),
-                                              block: tableCell(grid, row: r, column: c, drawsBorders: absoluteDates)))
+                        return text
+                    }
+                }
+                let widths = columnWidths(texts, available: width - 8, padding: tableCellPadding)
+                spacer(8)
+                for (r, row) in rows.enumerated() {
+                    for (c, cell) in row.enumerated() {
+                        paragraph(texts[r][c], style(lineSpacing: NoteTypeface.lineSpacing(size: cellSize, bengali: NoteText.hasBengali(cell)), after: 0,
+                                                     lineHeight: lineHeight(cellSize), alignment: alignment(table.alignments[c]),
+                                                     block: tableCell(grid, row: r, column: c, width: widths[c], drawsBorders: absoluteDates)))
                     }
                 }
                 spacer(14)
@@ -406,7 +414,7 @@ enum NoteReaderText {
         grid.numberOfColumns = table.columnCount
         grid.collapsesBorders = true
         grid.hidesEmptyCells = false
-        grid.layoutAlgorithm = .automaticLayoutAlgorithm
+        grid.layoutAlgorithm = .fixedLayoutAlgorithm
         if drawsBorders {
             grid.setWidth(1, type: .absoluteValueType, for: .border)
             grid.setBorderColor(.separatorColor)
@@ -414,15 +422,44 @@ enum NoteReaderText {
         return sized(grid, width: width, inset: 2) as! NSTextTable
     }
 
-    private static func tableCell(_ grid: NSTextTable, row: Int, column: Int, drawsBorders: Bool) -> NSTextTableBlock {
+    /// Two-part vowel signs (Bengali ো ৌ, Tamil ொ, …) written as their two halves, which draw the same. One character
+    /// drawn as two glyphs on either side of its consonant makes AppKit lay the next table cell out in the wrong column.
+    static func splitVowelsDecomposed(_ text: String) -> String {
+        guard text.unicodeScalars.contains(where: { splitVowels.contains($0.value) }) else { return text }
+        var out = String.UnicodeScalarView()
+        for scalar in text.unicodeScalars {
+            if splitVowels.contains(scalar.value) {
+                out.append(contentsOf: String(scalar).decomposedStringWithCanonicalMapping.unicodeScalars)
+            } else {
+                out.append(scalar)
+            }
+        }
+        return String(out)
+    }
+
+    private static let splitVowels: Set<UInt32> = [
+        0x09CB, 0x09CC,                                  // Bengali
+        0x0B48, 0x0B4B, 0x0B4C,                          // Oriya
+        0x0BCA, 0x0BCB, 0x0BCC,                          // Tamil
+        0x0C48,                                          // Telugu
+        0x0CC0, 0x0CC7, 0x0CC8, 0x0CCA, 0x0CCB,          // Kannada
+        0x0D4A, 0x0D4B, 0x0D4C,                          // Malayalam
+        0x0DDA, 0x0DDC, 0x0DDD, 0x0DDE,                  // Sinhala
+    ]
+
+    /// A table cell's padding on each side, left and right.
+    static let tableCellPadding: CGFloat = 13
+
+    private static func tableCell(_ grid: NSTextTable, row: Int, column: Int, width: CGFloat, drawsBorders: Bool) -> NSTextTableBlock {
         let cell = NSTextTableBlock(table: grid, startingRow: row, rowSpan: 1, startingColumn: column, columnSpan: 1)
+        cell.setContentWidth(max(20, width - tableCellPadding * 2), type: .absoluteValueType)
         let border: CGFloat = drawsBorders ? 1 : 0
         if drawsBorders {
             cell.setWidth(1, type: .absoluteValueType, for: .border)
             cell.setBorderColor(.separatorColor)
         }
-        cell.setWidth(12 + 1 - border, type: .absoluteValueType, for: .padding, edge: .minX)
-        cell.setWidth(12 + 1 - border, type: .absoluteValueType, for: .padding, edge: .maxX)
+        cell.setWidth(tableCellPadding - border, type: .absoluteValueType, for: .padding, edge: .minX)
+        cell.setWidth(tableCellPadding - border, type: .absoluteValueType, for: .padding, edge: .maxX)
         cell.setWidth(8, type: .absoluteValueType, for: .padding, edge: .minY)
         cell.setWidth(8, type: .absoluteValueType, for: .padding, edge: .maxY)
         if row == 0, drawsBorders { cell.backgroundColor = .dynamic(light: 0xF0F0F2, dark: 0x323234) }
@@ -455,6 +492,31 @@ enum NoteReaderText {
 extension NoteReaderText {
     /// A table block drawn as a picture `width` points wide at most, for the editor to show in place of its markdown.
     /// The picture draws itself again in each appearance, so its colours follow light and dark mode.
+    /// Each column's width, cell padding included: its widest cell unwrapped, then the wide ones share what's left
+    /// when the table doesn't fit (narrow columns keep their width).
+    static func columnWidths(_ cells: [[NSAttributedString]], available: CGFloat, padding: CGFloat) -> [CGFloat] {
+        let columns = cells.map(\.count).max() ?? 0
+        guard columns > 0 else { return [] }
+        let options: NSString.DrawingOptions = [.usesLineFragmentOrigin, .usesFontLeading]
+        var widths = (0..<columns).map { c in
+            max(56, cells.map { c < $0.count ? ceil($0[c].boundingRect(with: NSSize(width: 10_000, height: 10_000), options: options).width) : 0 }.max() ?? 0) + padding * 2
+        }
+        if widths.reduce(0, +) > available {
+            var fair = available / CGFloat(columns)
+            var fixed = widths.filter { $0 <= fair }
+            for _ in 0..<columns {
+                let wide = columns - fixed.count
+                guard wide > 0 else { break }
+                fair = (available - fixed.reduce(0, +)) / CGFloat(wide)
+                let next = widths.filter { $0 <= fair }
+                if next.count == fixed.count { break }
+                fixed = next
+            }
+            widths = widths.map { $0 <= fair ? $0 : max(56, floor(fair)) }
+        }
+        return widths
+    }
+
     /// A table drawn as a picture for the editor, Bear-style: a rounded outline, thin rules, a tinted header row.
     /// Columns take their text's width and share the column when they don't fit; cells wrap.
     static func tableImage(_ markdown: String, width: CGFloat, isKnownNote: (ID) -> Bool) -> NSImage? {
@@ -476,25 +538,7 @@ extension NoteReaderText {
             }
         }
         let options: NSString.DrawingOptions = [.usesLineFragmentOrigin, .usesFontLeading]
-        // Each column's unwrapped width, then shrink the wide ones until the table fits.
-        var widths = (0..<columns).map { c in
-            max(56, cells.map { ceil($0[c].boundingRect(with: NSSize(width: 10_000, height: 10_000), options: options).width) }.max() ?? 0) + padX * 2
-        }
-        let available = width - 1
-        if widths.reduce(0, +) > available {
-            var fair = available / CGFloat(columns)
-            var fixed = widths.filter { $0 <= fair }
-            // Narrow columns keep their width; the rest share what's left.
-            for _ in 0..<columns {
-                let wide = columns - fixed.count
-                guard wide > 0 else { break }
-                fair = (available - fixed.reduce(0, +)) / CGFloat(wide)
-                let next = widths.filter { $0 <= fair }
-                if next.count == fixed.count { break }
-                fixed = next
-            }
-            widths = widths.map { $0 <= fair ? $0 : max(56, floor(fair)) }
-        }
+        let widths = columnWidths(cells, available: width - 1, padding: padX)
         let heights = cells.map { row in
             row.enumerated().map { c, text in
                 ceil(text.boundingRect(with: NSSize(width: widths[c] - padX * 2, height: 10_000), options: options).height)
