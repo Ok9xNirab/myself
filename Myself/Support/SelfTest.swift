@@ -11,6 +11,10 @@ enum SelfTest {
     static func runIfRequested() {
         #if os(macOS)
         let args = ProcessInfo.processInfo.arguments
+        if args.contains("-profileTyping") {
+            profileTyping(keystrokes: args.firstIndex(of: "-keystrokes").flatMap { Int(args[$0 + 1]) } ?? 60)
+            exit(0)
+        }
         if let i = args.firstIndex(of: "-renderNoteEditor"), i + 1 < args.count {
             renderEditor(to: URL(fileURLWithPath: args[i + 1]), dark: args.contains("-dark"))
             exit(0)
@@ -138,6 +142,7 @@ enum SelfTest {
         #if os(macOS)
         failures += editorKeys()
         failures += editorPaste()
+        failures += readerTableColumns()
         #endif
         let reparsed = NoteSource.parse(NoteSource.text(tricky), previous: tricky).map(\.block)
         check(reparsed[4].collapsed == true, "editor text: a toggle lost its folded state")
@@ -359,6 +364,73 @@ extension SelfTest {
         return failures
     }
 
+    /// Types into the note editor, as the app hosts it, on a long Bengali note in a temporary store, and prints the
+    /// time each keystroke takes to be handled, laid out and drawn (`-profileTyping [-keystrokes n]`).
+    static func profileTyping(keystrokes: Int) {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("MySelfProfile-\(UUID().uuidString)")
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let store = AppStore(testStoreAt: dir.appendingPathComponent("Profile.store"))
+        let section = """
+        ## ১. রাষ্ট্রের ধারণা
+        ### শব্দগত উৎস
+        - ইংরেজি **State** শব্দটি এসেছে ল্যাটিন **Status** থেকে, যার অর্থ **অবস্থা বা মর্যাদা**।
+        - প্রাচীন গ্রিসে রাষ্ট্রকে বলা হতো **Polis** (নগর-রাষ্ট্র), আর রোমে **Civitas**।
+        - আধুনিক অর্থে **"State"** শব্দটি প্রথম ব্যবহার করেন **নিকোলো ম্যাকিয়াভেলি**, তাঁর গ্রন্থ **The Prince** (১৫১৩)-এ।
+        > **মনে রাখুন:** স্বাধীনতার আগে বাংলাদেশের (পূর্ব পাকিস্তান) জনসমষ্টি, ভূখণ্ড ও প্রাদেশিক সরকার ছিল, কিন্তু **সার্বভৌমত্ব ছিল না**।
+        | মতবাদ | প্রবক্তা | মূল কথা |
+        | --- | --- | --- |
+        | ঐশ্বরিক মতবাদ | **স্যার রবার্ট ফিলমার** | সৃষ্টিকর্তা রাষ্ট্র সৃষ্টি করেছেন |
+        | বলপ্রয়োগ মতবাদ | **জেঙ্কস, ট্রিটস্কে** | শক্তিশালী দুর্বলকে জয় করে রাষ্ট্র গড়েছে |
+        **লিখিত পরীক্ষার টিপ:** "রাষ্ট্রের উপাদান" প্রশ্নে গার্নারের সংজ্ঞা দিয়ে শুরু করে চারটি উপাদান ব্যাখ্যা করুন, তারপর যুক্তি দিন কেন সার্বভৌমত্ব সবচেয়ে গুরুত্বপূর্ণ। ==তোলে==।
+        """
+        let md = Array(repeating: section, count: ProcessInfo.processInfo.environment["SECTIONS"].flatMap(Int.init) ?? 9).joined(separator: "\n---\n")
+        let created = store.addNote(in: store.noteCategories.first?.id ?? "nc1", title: "রাষ্ট্র")
+        _ = store.editNote(created.id) { $0.blocks = NoteBlock.blocks(fromMarkdown: md) }
+        guard let note = store.notes.first(where: { $0.id == created.id }) else { return print("profile: no note") }
+        let view = NoteEditor(note: note, isFresh: false, showsBrowser: nil, onDuplicate: {}, onDelete: {}).environment(store)
+        let host = NSHostingView(rootView: view)
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1300, height: 900), styleMask: [.titled, .resizable], backing: .buffered, defer: false)
+        window.contentView = host
+        func pump() {
+            for _ in 0..<4 { RunLoop.current.run(mode: .default, before: Date()) }
+            host.layoutSubtreeIfNeeded()
+            window.displayIfNeeded()
+        }
+        for _ in 0..<20 { pump() }
+        func find(_ view: NSView) -> NoteSourceTextView? {
+            if let text = view as? NoteSourceTextView { return text }
+            for sub in view.subviews { if let found = find(sub) { return found } }
+            return nil
+        }
+        guard let text = find(host) else { return print("profile: no text view") }
+        print("profile: \((text.string as NSString).length) characters, \(note.blocks.count) blocks")
+        window.makeFirstResponder(text)
+        let middle = (text.string as NSString).range(of: "শক্তিশালী দুর্বলকে", options: .backwards)
+        text.setSelectedRange(NSRange(location: middle.location == NSNotFound ? 100 : middle.location, length: 0))
+        pump()
+        var times: [Double] = []
+        for i in 0..<keystrokes {
+            let start = CFAbsoluteTimeGetCurrent()
+            text.insertText(i % 8 == 7 ? " " : "ক", replacementRange: text.selectedRange())
+            pump()
+            times.append((CFAbsoluteTimeGetCurrent() - start) * 1000)
+        }
+        let sorted = times.sorted()
+        print(String(format: "profile: keystroke median %.1f ms, p90 %.1f ms, max %.1f ms", sorted[sorted.count / 2], sorted[sorted.count * 9 / 10], sorted.last ?? 0))
+        // "[[" opens the note link picker.
+        window.orderFront(nil)
+        text.insertText("\n", replacementRange: text.selectedRange())
+        pump()
+        text.insertText("[", replacementRange: text.selectedRange())
+        pump()
+        text.insertText("[", replacementRange: text.selectedRange())
+        for _ in 0..<20 { pump() }
+        let popover = NSApp.windows.contains { $0.isVisible && String(describing: type(of: $0)).contains("Popover") }
+        print("profile: [[ picker \(popover ? "opened" : "did not open"); windows \(NSApp.windows.map { String(describing: type(of: $0)) })")
+        window.contentView = nil
+    }
+
     /// Pastes a web page's table (HTML, and the same as tab-separated text) and pastes into a scrolled note.
     static func editorPaste() -> [String] {
         var failures: [String] = []
@@ -461,6 +533,30 @@ extension SelfTest {
         return failures
     }
 
+    /// Reader mode's table cells each land in their own column, Bengali two-part vowels ("য়ো") included.
+    static func readerTableColumns() -> [String] {
+        let table = NoteBlock(.table, "| বলপ্রয়োগ মতবাদ | **জেঙ্কস** | শক্তিশালী দুর্বলকে জয় করে |\n| --- | --- | --- |\n| কৌশল | গোপন | তৃতীয় |")
+        let note = Note(categoryID: "nc1", title: "T", blocks: [table])
+        let storage = NSTextStorage(attributedString: NoteReaderText.build(note, width: 720, imageURL: { _ in nil }, isKnownNote: { _ in true }))
+        let layout = NSLayoutManager()
+        let container = NSTextContainer(size: NSSize(width: 720, height: 1e7))
+        layout.addTextContainer(container)
+        storage.addLayoutManager(layout)
+        layout.ensureLayout(for: container)
+        var columns: [Int: Set<Int>] = [:]
+        let ns = storage.string as NSString
+        ns.enumerateSubstrings(in: NSRange(location: 0, length: ns.length), options: [.byParagraphs, .substringNotRequired]) { _, range, _, _ in
+            guard range.length > 0, let cell = (storage.attribute(.paragraphStyle, at: range.location, effectiveRange: nil) as? NSParagraphStyle)?.textBlocks.last as? NSTextTableBlock else { return }
+            let x = Int(layout.lineFragmentRect(forGlyphAt: layout.glyphIndexForCharacter(at: range.location), effectiveRange: nil).minX)
+            columns[cell.startingColumn, default: []].insert(x)
+        }
+        let xs = (0..<3).compactMap { columns[$0] }
+        if xs.count != 3 || xs.contains(where: { $0.count != 1 }) || Set(xs.flatMap { $0 }).count != 3 {
+            return ["reader: table cells out of their columns: \(columns)"]
+        }
+        return []
+    }
+
     /// The editor as the note page holds it: in a scroll view, its height fed back through state.
     struct PasteHarness: View {
         let note: Note
@@ -512,6 +608,13 @@ extension SelfTest {
         | --- | --- |
         | a | 1 |
         | উপাদান | রাষ্ট্রের চারটি উপাদান: জনসমষ্টি, নির্দিষ্ট ভূখণ্ড, সরকার এবং সার্বভৌমত্ব। এগুলোর একটি না থাকলে রাষ্ট্র গঠিত হয় না, তাই এই ঘরটি কয়েক লাইনে ভাঙবে। |
+
+        | মতবাদ | প্রবক্তা | মূল কথা |
+        | --- | --- | --- |
+        | ঐশ্বরিক মতবাদ (Divine Origin) | **স্যার রবার্ট ফিলমার** (*Patriarcha*), রাজা **প্রথম জেমস** | সৃষ্টিকর্তা রাষ্ট্র সৃষ্টি করেছেন; রাজা ঈশ্বরের প্রতিনিধি, শুধু ঈশ্বরের কাছে দায়ী (**রাজার দৈব অধিকার**) |
+        | বলপ্রয়োগ মতবাদ (Force Theory) | **জেঙ্কস, ট্রিটস্কে, ওপেনহাইমার** | শক্তিশালী দুর্বলকে জয় করে রাষ্ট্র গড়েছে। ট্রিটস্কের মতে, **রাষ্ট্রই শক্তি** |
+        | সামাজিক চুক্তি মতবাদ | **হবস, লক, রুশো** | চুক্তির মাধ্যমে রাষ্ট্র সৃষ্টি *(বিস্তারিত সমাজ নোটে আছে)* |
+        | মার্কসীয় মতবাদ | **কার্ল মার্কস, এঙ্গেলস** | শ্রেণিসংগ্রামের ফলে রাষ্ট্রের উদ্ভব; রাষ্ট্র শোষক শ্রেণির হাতিয়ার। শ্রেণিহীন সমাজে **রাষ্ট্র বিলুপ্ত হবে** (Withering away of the state) |
         ---
         Last line.
         """

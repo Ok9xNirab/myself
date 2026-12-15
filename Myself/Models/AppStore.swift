@@ -192,7 +192,7 @@ final class AppStore {
     var selectedProduct: ID?
 
 
-    let sync = CloudStore()
+    let sync: CloudStore
     /// The small message at the bottom of the main window ("iCloud synced"); `showToast` sets it.
     private(set) var toast: Toast?
     @ObservationIgnored private var toastDismiss: Task<Void, Never>?
@@ -223,7 +223,19 @@ final class AppStore {
         WidgetRefresh.schedule()
     }
 
-    init() {
+    convenience init() {
+        self.init(sync: CloudStore())
+    }
+
+    #if DEBUG
+    /// A store on a temporary file, for the self-test and profiling; it never syncs.
+    convenience init(testStoreAt url: URL) {
+        self.init(sync: CloudStore(testStoreAt: url))
+    }
+    #endif
+
+    private init(sync: CloudStore) {
+        self.sync = sync
         loadSampleFeatures()
         shareDisabledFeatures()
         sync.onChange = { [weak self] in self?.reloadSynced() }

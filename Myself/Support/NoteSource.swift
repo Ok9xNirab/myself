@@ -153,8 +153,11 @@ enum NoteSource {
             }
 
             let (kind, markerLength, extra) = classify(ns, body)
-            var text = ns.substring(with: NSRange(location: body.location + markerLength, length: body.length - markerLength))
-            text = text.replacingOccurrences(of: lineBreak, with: "\n")
+            let content = NSRange(location: body.location + markerLength, length: body.length - markerLength)
+            var text = ns.substring(with: content)
+            if ns.range(of: lineBreak, options: .literal, range: content).location != NSNotFound {
+                text = text.replacingOccurrences(of: lineBreak, with: "\n", options: .literal)
+            }
             var block = NoteBlock(kind, text)
             switch kind {
             case .todo: block.done = extra == "x"
@@ -171,9 +174,23 @@ enum NoteSource {
         return items
     }
 
+    /// Built once: a regex literal is parsed again each time it's evaluated, and these run on every line on
+    /// every keystroke.
+    private enum Patterns {
+        nonisolated(unsafe) static let todo = /[-*] \[([ xX])\](?: |$)/
+        nonisolated(unsafe) static let number = /[0-9]{1,9}[.)][ ]/
+        nonisolated(unsafe) static let image = /!\[(.*)\]\(myself-image:([^)\s]*)\)/
+    }
+
     /// What a line (without its tabs) is: its kind, the length of its marker, and for a checklist item "x" or " ",
     /// for an image the file name (the text after the marker is then the caption).
     static func classify(_ ns: NSString, _ body: NSRange) -> (NoteBlock.Kind, Int, String?) {
+        // Most lines are paragraphs: settle those from the first character without building a String.
+        guard body.length > 0 else { return (.p, 0, nil) }
+        switch ns.character(at: body.location) {
+        case 35, 45, 42, 95, 43, 62, 48...57, 33, 92: break  // # - * _ + > 0-9 ! \
+        default: return (.p, 0, nil)
+        }
         let line = ns.substring(with: body)
         guard let first = line.first else { return (.p, 0, nil) }
         switch first {
@@ -186,7 +203,7 @@ enum NoteSource {
                 return (.hr, (line as NSString).length, nil)
             }
             guard first != "_", line.dropFirst().first == " " else { break }
-            if let m = line.prefixMatch(of: /[-*] \[([ xX])\](?: |$)/) {
+            if let m = line.prefixMatch(of: Patterns.todo) {
                 return (.todo, (String(m.0) as NSString).length, m.1 == " " ? " " : "x")
             }
             return (.bullet, 2, nil)
@@ -195,9 +212,9 @@ enum NoteSource {
         case ">":
             return (.quote, line.hasPrefix("> ") ? 2 : 1, nil)
         case "0"..."9":
-            if let m = line.prefixMatch(of: /[0-9]{1,9}[.)][ ]/) { return (.num, (String(m.0) as NSString).length, nil) }
+            if let m = line.prefixMatch(of: Patterns.number) { return (.num, (String(m.0) as NSString).length, nil) }
         case "!":
-            if let m = line.wholeMatch(of: /!\[(.*)\]\(myself-image:([^)\s]*)\)/) {
+            if let m = line.wholeMatch(of: Patterns.image) {
                 // The caption is the text between the brackets.
                 return (.image, 2, String(m.2))
             }
@@ -238,20 +255,26 @@ enum NoteSource {
     /// and the edited ones between take the IDs of the old blocks in the same places.
     private static func reuseIDs(_ items: inout [Item], _ previous: [NoteBlock]) {
         guard !previous.isEmpty else { return }
+        // Exact UTF-16 comparison: `==` on strings normalizes them first, which is slow for Bengali, and every
+        // keystroke compares the whole note.
+        func exactly(_ a: String, _ b: String) -> Bool { a.utf16.count == b.utf16.count && a.utf16.elementsEqual(b.utf16) }
         func same(_ a: NoteBlock, _ b: NoteBlock) -> Bool {
-            a.kind == b.kind && a.text == b.text && a.level == b.level && (a.done ?? false) == (b.done ?? false) && a.image == b.image
-                && (a.kind != .code || a.lang == b.lang)
+            a.kind == b.kind && a.level == b.level && (a.done ?? false) == (b.done ?? false) && a.image == b.image
+                && (a.kind != .code || a.lang == b.lang) && exactly(a.text, b.text)
         }
         func take(_ i: Int, _ old: NoteBlock) {
             items[i].block.id = old.id
             if items[i].block.kind == .toggle, old.kind == .toggle { items[i].block.collapsed = old.collapsed }
         }
+        /// An unchanged block is the previous value itself: its strings share storage, so comparing the note later
+        /// (the editor, SwiftUI) is instant for it.
+        func keep(_ i: Int, _ old: NoteBlock) { items[i].block = old }
         let n = items.count, m = previous.count
         var head = 0
-        while head < min(n, m), same(items[head].block, previous[head]) { take(head, previous[head]); head += 1 }
+        while head < min(n, m), same(items[head].block, previous[head]) { keep(head, previous[head]); head += 1 }
         var tail = 0
         while tail < min(n, m) - head, same(items[n - 1 - tail].block, previous[m - 1 - tail]) {
-            take(n - 1 - tail, previous[m - 1 - tail])
+            keep(n - 1 - tail, previous[m - 1 - tail])
             tail += 1
         }
         // In the edited stretch, blocks pair up in order; when it grew or shrank, the extra blocks are new.

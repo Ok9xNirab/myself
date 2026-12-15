@@ -542,7 +542,7 @@ struct NoteTable: Equatable {
     /// The `| --- | :-: | --: |` line under the header.
     static func isAlignmentRow(_ line: String) -> Bool {
         let cells = cells(line)
-        return !cells.isEmpty && cells.allSatisfy { $0.wholeMatch(of: /:?-+:?/) != nil }
+        return !cells.isEmpty && cells.allSatisfy { $0.wholeMatch(of: NoteText.Patterns.rule) != nil }
     }
 }
 
@@ -584,23 +584,33 @@ enum CodeLanguage: String, Codable, CaseIterable, Identifiable {
 
 /// Plain-text helpers for inline note markdown.
 enum NoteText {
+    /// Built once: a regex literal is parsed again each time it's evaluated.
+    enum Patterns {
+        nonisolated(unsafe) static let noteLink = /\[\[([^\]|\n]+)\|[\w-]+\]\]/
+        nonisolated(unsafe) static let link = /\[([^\]]+)\]\([^)]+\)/
+        nonisolated(unsafe) static let command = /\\[a-zA-Z]+/
+        nonisolated(unsafe) static let markers = /[*~=`$#>{}\\_^]/
+        nonisolated(unsafe) static let spaces = /\s+/
+        nonisolated(unsafe) static let rule = /:?-+:?/
+    }
+
     static func hasBengali(_ s: String) -> Bool {
         s.unicodeScalars.contains { (0x0980...0x09FF).contains($0.value) }
     }
 
     /// Turns `[[label|id]]` note links into their labels, so the IDs don't count as words or match searches.
     static func withoutLinkTargets(_ s: String) -> String {
-        guard s.contains("[[") else { return s }
-        return s.replacing(/\[\[([^\]|\n]+)\|[\w-]+\]\]/) { String($0.1) }
+        guard NoteMarkdown.mayHaveLink(s) else { return s }
+        return s.replacing(Patterns.noteLink) { String($0.1) }
     }
 
     /// Strips inline markdown and LaTeX commands, for list snippets and search excerpts.
     static func plain(_ s: String) -> String {
         withoutLinkTargets(s)
-            .replacing(/\[([^\]]+)\]\([^)]+\)/) { String($0.1) }
-            .replacing(/\\[a-zA-Z]+/, with: " ")
-            .replacing(/[*~=`$#>{}\\_^]/, with: "")
-            .replacing(/\s+/, with: " ")
+            .replacing(Patterns.link) { String($0.1) }
+            .replacing(Patterns.command, with: " ")
+            .replacing(Patterns.markers, with: "")
+            .replacing(Patterns.spaces, with: " ")
             .trimmingCharacters(in: .whitespaces)
     }
 }

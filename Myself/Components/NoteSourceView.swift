@@ -421,6 +421,10 @@ struct NoteSourceView: NSViewRepresentable {
         view.usesFindBar = true
         view.isIncrementalSearchingEnabled = true
         view.registerForDraggedTypes([.fileURL, .png, .tiff])
+        // The view is as tall as the note and grows as you type; by default AppKit redraws all of it on every
+        // resize. The text system already marks the lines that moved.
+        view.layerContentsRedrawPolicy = .onSetNeedsDisplay
+        view.layerContentsPlacement = .top
         coordinator.load(note)
         return view
     }
@@ -562,7 +566,14 @@ struct NoteSourceView: NSViewRepresentable {
             for i in dirty where i < items.count { style(i, ns, storage) }
             storage.endEditing()
             textView.typingAttributes = Self.typing
-            textView.needsDisplay = true
+            // Only the restyled blocks are drawn again: the view is as tall as the note, and redrawing all of it on
+            // every keystroke made typing lag.
+            if let layout = textView.layoutManager {
+                for i in dirty where i < items.count {
+                    let range = items[i].range
+                    layout.invalidateDisplay(forCharacterRange: NSRange(location: range.location, length: min(range.length + 1, storage.length - range.location)))
+                }
+            }
             remeasure()
         }
 

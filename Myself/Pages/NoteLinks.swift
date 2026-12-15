@@ -443,6 +443,20 @@ struct NoteLocationField: View {
     }
 }
 
+/// Headings' plain titles, worked out again only when a heading's text changes (the rail redraws on every keystroke).
+final class OutlineTitles {
+    static let shared = OutlineTitles()
+    private var titles: [ID: (text: String, title: String)] = [:]
+
+    func title(_ block: NoteBlock) -> String {
+        if let hit = titles[block.id], hit.text.utf16.count == block.text.utf16.count, hit.text.utf16.elementsEqual(block.text.utf16) { return hit.title }
+        let title = NoteText.plain(block.text)
+        if titles.count > 2_000 { titles.removeAll() }
+        titles[block.id] = (block.text, title)
+        return title
+    }
+}
+
 /// The rail beside a note in a wide editor (the v2 design's "On this page" / "Linked from"): the note's
 /// headings, which scroll to their block, the notes it links to and the notes that mention it.
 struct NoteSideRail: View {
@@ -455,14 +469,19 @@ struct NoteSideRail: View {
         let all = store.noteSummaries
         let outgoing = (all.first { $0.id == note.id }?.linkIDs ?? []).compactMap { id in all.first { $0.id == id } }
         let backlinks = all.filter { $0.id != note.id && $0.linkIDs.contains(note.id) && store.isNoteVisible($0) }
-        let headings = note.blocks.filter { [.h1, .h2, .h3].contains($0.kind) && !NoteText.plain($0.text).trimmingCharacters(in: .whitespaces).isEmpty }
+        let headings = note.blocks.compactMap { block -> (block: NoteBlock, title: String)? in
+            guard [.h1, .h2, .h3].contains(block.kind) else { return nil }
+            let title = OutlineTitles.shared.title(block)
+            return title.trimmingCharacters(in: .whitespaces).isEmpty ? nil : (block, title)
+        }
         ScrollView {
             VStack(alignment: .leading, spacing: 0) {
                 if !headings.isEmpty {
                     heading("On this page")
                     VStack(alignment: .leading, spacing: 0) {
-                        ForEach(headings) { block in
-                            OutlineRow(title: NoteText.plain(block.text), indent: block.kind == .h3 ? 12 : block.kind == .h2 ? 6 : 0) { onScrollTo(block.id) }
+                        ForEach(headings, id: \.block.id) { heading in
+                            let block = heading.block
+                            OutlineRow(title: heading.title, indent: block.kind == .h3 ? 12 : block.kind == .h2 ? 6 : 0) { onScrollTo(block.id) }
                         }
                     }
                     .padding(.bottom, 22)

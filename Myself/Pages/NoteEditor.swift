@@ -160,7 +160,7 @@ struct NoteEditor: View {
         let category = store.noteCategory(note.categoryID)
         let book = note.bookID.flatMap(store.book)
         // Links whose note is gone show as broken; the note list is only read if this note has links.
-        let known = note.blocks.contains { $0.text.contains("[[") } ? Set(store.noteSummaries.map(\.id)) : []
+        let known = note.blocks.contains { NoteMarkdown.mayHaveLink($0.text) } ? Set(store.noteSummaries.map(\.id)) : []
         return VStack(alignment: .leading, spacing: 0) {
             NoteLookHeader(note: current, bleed: paperInset, editable: !reading, hover: headerHover)
                 .onHover { headerHover.isOn = $0 }
@@ -251,9 +251,9 @@ struct NoteEditor: View {
                 }
             }
             .overlay(alignment: .topLeading) {
+                // The anchor is laid out at the caret (padding, not an offset, which only moves its drawing).
                 Color.clear
                     .frame(width: 1, height: max(1, linkPickerRect.height))
-                    .offset(x: linkPickerRect.minX, y: linkPickerRect.minY)
                     .popover(isPresented: Binding(get: { linkPicker != nil }, set: { if !$0 { closeLinkPicker() } }), arrowEdge: .bottom) {
                         if let linkPicker {
                             NoteLinkPickerView(picker: linkPicker, noteID: note.id, home: store.linkHomeCategory(for: note),
@@ -263,6 +263,8 @@ struct NoteEditor: View {
                         }
                     }
                     .allowsHitTesting(false)
+                    .padding(.leading, max(0, linkPickerRect.minX))
+                    .padding(.top, max(0, linkPickerRect.minY))
             }
             .zIndex(1)
     }

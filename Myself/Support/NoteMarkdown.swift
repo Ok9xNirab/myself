@@ -29,9 +29,20 @@ enum NoteMarkdown {
         return parse(chars, chars.startIndex..<chars.endIndex, style: [], link: nil, note: nil)
     }
 
+    /// Whether the text has a "[[" at all: a byte scan, since `contains` on a String compares Unicode text, which
+    /// is slow for Bengali and runs for every block on every keystroke.
+    static func mayHaveLink(_ text: String) -> Bool {
+        var previous: UInt8 = 0
+        for byte in text.utf8 {
+            if byte == 0x5B, previous == 0x5B { return true }
+            previous = byte
+        }
+        return false
+    }
+
     /// The IDs of the notes a block's text links to, in order. Links in inline code don't count, since they don't render.
     static func linkIDs(_ text: String) -> [ID] {
-        guard text.contains("[[") else { return [] }
+        guard mayHaveLink(text) else { return [] }
         return parse(text).compactMap { run in
             if case let .text(_, style, _, note) = run, !style.contains(.code) { note } else { nil }
         }
