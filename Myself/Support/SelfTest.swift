@@ -595,6 +595,8 @@ extension SelfTest {
         2. Two
         - [ ] Open task
         - [x] Done task
+        - [ ] অনুশীলনী ৩.২ সমাধান করা
+        - [x] ল্যাব রিপোর্ট জমা দেওয়া
         > A quote that is also fairly long so that it wraps over more than one line in the editor column.
         ২. ভাষাবংশ অনুযায়ী (লিখিত উত্তরে এই শ্রেণিবিভাগ দিন)
         - **অসমিয়া, ওড়িয়া:** বাংলার সবচেয়ে কাছের "সহোদর" ভাষা। শহীদুল্লাহ্‌র চিত্রে অসমিয়া (আসামী) আর বাংলা একই বঙ্গ-কামরূপী শাখার।

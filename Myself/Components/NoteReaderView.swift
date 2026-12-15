@@ -121,11 +121,11 @@ enum NoteReaderText {
                     line.append(arrow)
                     line.append(NSAttributedString(string: "\t", attributes: [.font: markerFont]))
                 } else if block.kind == .todo {
-                    // The editor's checkbox, centred on the text's x-height.
-                    let box = checkbox(done)
+                    // The editor's checkbox, sized with the text and centred on its cap height.
+                    let box = checkbox(done, side: checkboxSide(size))
                     let attachment = NSTextAttachment()
                     attachment.image = box
-                    attachment.bounds = CGRect(x: 0, y: (markerFont.xHeight - box.size.height) / 2, width: box.size.width, height: box.size.height)
+                    attachment.bounds = CGRect(x: 0, y: ((markerFont.capHeight - box.size.height) / 2).rounded(), width: box.size.width, height: box.size.height)
                     line = NSMutableAttributedString(attachment: attachment)
                     line.append(NSAttributedString(string: "\t", attributes: [.font: markerFont]))
                 } else if block.kind == .bullet {
@@ -365,16 +365,20 @@ enum NoteReaderText {
     }
 
     /// The editor's `TodoBox`: a rounded square, filled with the accent colour and ticked when done.
-    static func checkbox(_ done: Bool) -> PlatformImage {
-        let side: CGFloat = 15
+    /// A checkbox's side for text `size` points tall.
+    static func checkboxSide(_ size: CGFloat) -> CGFloat {
+        min(24, max(12, size.rounded()))
+    }
+
+    static func checkbox(_ done: Bool, side: CGFloat) -> PlatformImage {
         #if os(macOS)
         return NSImage(size: NSSize(width: side, height: side), flipped: false) { rect in
-            let box = NSBezierPath(roundedRect: rect.insetBy(dx: 0.6, dy: 0.6), xRadius: 4, yRadius: 4)
+            let box = NSBezierPath(roundedRect: rect.insetBy(dx: 0.6, dy: 0.6), xRadius: side * 0.27, yRadius: side * 0.27)
             if done {
                 NSColor.controlAccentColor.setFill()
                 box.fill()
                 let tick = NSImage(systemSymbolName: "checkmark", accessibilityDescription: nil)?
-                    .withSymbolConfiguration(.init(pointSize: 9, weight: .heavy).applying(.init(paletteColors: [.white])))
+                    .withSymbolConfiguration(.init(pointSize: side * 0.6, weight: .heavy).applying(.init(paletteColors: [.white])))
                 if let tick { tick.draw(in: CGRect(x: (side - tick.size.width) / 2, y: (side - tick.size.height) / 2, width: tick.size.width, height: tick.size.height)) }
             } else {
                 NSColor.labelColor.withAlphaComponent(0.3).setStroke()

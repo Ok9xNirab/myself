@@ -175,8 +175,10 @@ final class NoteGlyph: NSObject {
         if case let .picture(_, name, _) = kind { name } else { nil }
     }
 
-    /// Draws the glyph. `x` is where its box starts, `baseline` the line's text baseline, `line` the line's used rect.
-    func draw(x: CGFloat, baseline: CGFloat, line: NSRect, xHeight: CGFloat) {
+    /// Draws the glyph. `x` is where its box starts, `baseline` the line's text baseline, `line` the line's used rect,
+    /// `font` the text's.
+    func draw(x: CGFloat, baseline: CGFloat, line: NSRect, font: NSFont) {
+        let xHeight = font.xHeight
         switch kind {
         case let .bullet(level):
             let d: CGFloat = level % 3 == 2 ? 5 : 6
@@ -191,9 +193,10 @@ final class NoteGlyph: NSObject {
             default: NSBezierPath(rect: rect).fill()
             }
         case let .checkbox(done):
-            let side: CGFloat = 15
-            let image = NoteReaderText.checkbox(done)
-            image.draw(in: NSRect(x: x + 1, y: baseline - xHeight / 2 - side / 2, width: side, height: side))
+            // Sized with the text and centred on its cap height, which sits as well beside Bengali as Latin text.
+            let side = min(NoteReaderText.checkboxSide(font.pointSize), line.height - 2, size.width - 2)
+            let image = NoteReaderText.checkbox(done, side: side)
+            image.draw(in: NSRect(x: x + 1, y: (baseline - font.capHeight / 2 - side / 2).rounded(), width: side, height: side))
         case let .toggle(open):
             let config = NSImage.SymbolConfiguration(pointSize: 10, weight: .bold)
                 .applying(.init(paletteColors: [NSColor.secondaryLabelColor]))
@@ -345,13 +348,10 @@ final class NoteLayoutManager: NSLayoutManager, NSLayoutManagerDelegate {
             let fragment = lineFragmentRect(forGlyphAt: index, effectiveRange: nil)
             let used = lineFragmentUsedRect(forGlyphAt: index, effectiveRange: nil)
             let location = self.location(forGlyphAt: index)
-            // Inline math is a box as tall as its picture, so the line is laid out around it and its location is
-            // already on the text's baseline; other glyphs are raised by the line's baseline offset.
-            let isMath = if case .math = glyph.kind { true } else { false }
-            let offset = isMath ? 0 : storage.attribute(.baselineOffset, at: range.location, effectiveRange: nil) as? CGFloat ?? 0
+            // The glyph's location is already on the text's baseline, the line's baseline offset included.
             let font = storage.attribute(.font, at: range.location, effectiveRange: nil) as? NSFont ?? .systemFont(ofSize: NoteTypeface.bodySize)
-            glyph.draw(x: origin.x + fragment.minX + location.x, baseline: origin.y + fragment.minY + location.y - offset,
-                       line: used.offsetBy(dx: origin.x, dy: origin.y), xHeight: font.xHeight)
+            glyph.draw(x: origin.x + fragment.minX + location.x, baseline: origin.y + fragment.minY + location.y,
+                       line: used.offsetBy(dx: origin.x, dy: origin.y), font: font)
         }
     }
 }
