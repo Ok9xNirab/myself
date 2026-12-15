@@ -30,6 +30,13 @@ enum NoteMetrics {
     }
 }
 
+
+#if os(macOS)
+extension NSAppearance {
+    var isDark: Bool { bestMatch(from: [.aqua, .darkAqua]) == .darkAqua }
+}
+#endif
+
 /// What the note editor asks of its text view: focus, the caret, and edits made from outside it (the slash menu,
 /// the link picker, images).
 final class NoteSourceController {
@@ -99,6 +106,15 @@ final class NoteSourceController {
         coordinator?.offset(of: id)
         #else
         nil
+        #endif
+    }
+
+    /// Every shown block's top in the view, by ID; empty until the text is laid out.
+    func blockOffsets() -> [ID: CGFloat] {
+        #if os(macOS)
+        coordinator?.blockOffsets() ?? [:]
+        #else
+        [:]
         #endif
     }
 }
@@ -413,6 +429,11 @@ struct NoteSourceView: NSViewRepresentable {
         let coordinator = context.coordinator
         let old = coordinator.parent
         coordinator.parent = self
+        if coordinator.heightPending, abs(height - coordinator.measuredHeight) < 0.5 {
+            // The new height is in; once SwiftUI has laid the view out at it, scroll to the caret.
+            coordinator.heightPending = false
+            DispatchQueue.main.async { [weak view] in view?.flushScroll() }
+        }
         controller.coordinator = coordinator
         view.placeholder = placeholder
         if coordinator.blocks != note.blocks, !coordinator.isEditing {
@@ -452,7 +473,7 @@ struct NoteSourceView: NSViewRepresentable {
         /// True while handling an edit, so the store's update doesn't reload the text.
         private(set) var isEditing = false
         private(set) var width: CGFloat = 600
-        private var measuredHeight: CGFloat = 0
+        var measuredHeight: CGFloat = 0
         /// Images that weren't downloaded yet, restyled once they are.
         private var pendingImages: Set<String> = []
         private var pictureCache: [String: NSImage] = [:]
@@ -1030,6 +1051,16 @@ struct NoteSourceView: NSViewRepresentable {
             return layout.lineFragmentRect(forGlyphAt: min(glyph, layout.numberOfGlyphs - 1), effectiveRange: nil).minY + textView.textContainerOrigin.y
         }
 
+        func blockOffsets() -> [ID: CGFloat] {
+            guard let textView, let layout = textView.layoutManager, layout.numberOfGlyphs > 0 else { return [:] }
+            var offsets: [ID: CGFloat] = [:]
+            for item in items where item.range.location < text.length {
+                let glyph = min(layout.glyphIndexForCharacter(at: item.range.location), layout.numberOfGlyphs - 1)
+                offsets[item.block.id] = layout.lineFragmentRect(forGlyphAt: glyph, effectiveRange: nil).minY + textView.textContainerOrigin.y
+            }
+            return offsets
+        }
+
         private func scheduleHeadings() {
             headingTask?.cancel()
             let task = DispatchWorkItem { [weak self] in self?.flushHeadings() }
@@ -1053,15 +1084,52 @@ struct NoteSourceView: NSViewRepresentable {
             // SwiftUI can probe with widths the view is never shown at; laying the whole note out for them is wasted.
             guard width >= 120 else { return measuredHeight }
             if abs(width - self.width) > 0.5 {
-                self.width = width
-                container.containerSize = NSSize(width: width, height: .greatestFiniteMagnitude)
-                pictureCache = [:]
-                restyleWidthDependent()
+                // A long note keeps its old wrapping while the width is changing (the sidebar sliding in or out, a
+                // window being resized), and wraps once it settles: laying it all out on every frame stalls the animation.
+                if self.width > 0, measuredHeight > 0, text.length > Self.liveResizeLimit {
+                    widthWork?.cancel()
+                    let work = DispatchWorkItem { [weak self] in self?.settle(width: width) }
+                    widthWork = work
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.15, execute: work)
+                    return measuredHeight
+                }
+                apply(width: width)
             }
             layout.ensureLayout(for: container)
             let height = ceil(max(layout.usedRect(for: container).maxY, layout.extraLineFragmentRect.maxY)) + 4
             measuredHeight = height
             return height
+        }
+
+        /// A new height was reported and the view hasn't been given it yet.
+        var heightPending = false
+
+        /// Notes longer than this (in UTF-16 units) wrap again only once a resize settles.
+        static let liveResizeLimit = 2_000
+        private var widthWork: DispatchWorkItem?
+
+        private func apply(width: CGFloat) {
+            guard let container = textView?.textContainer else { return }
+            self.width = width
+            container.containerSize = NSSize(width: width, height: .greatestFiniteMagnitude)
+            pictureCache = [:]
+            restyleWidthDependent()
+        }
+
+        /// The width stopped changing: wrap the text there and resize the view to fit.
+        private func settle(width: CGFloat) {
+            widthWork = nil
+            let target = textView.map { $0.frame.width >= 120 ? $0.frame.width : width } ?? width
+            guard abs(target - self.width) > 0.5 else { return }
+            apply(width: target)
+            remeasure()
+        }
+
+        /// The view was laid out at a width it wasn't last measured at: wrap there, and report the new height.
+        func frameWidthChanged(_ width: CGFloat) {
+            guard width >= 120, abs(width - self.width) > 0.5 else { return }
+            _ = measure(width: width)
+            remeasure()
         }
 
         /// After a change that can move the text's height, tells the editor so the view is resized.
@@ -1071,6 +1139,7 @@ struct NoteSourceView: NSViewRepresentable {
             let height = ceil(max(layout.usedRect(for: container).maxY, layout.extraLineFragmentRect.maxY)) + 4
             guard abs(height - (parent?.height ?? 0)) > 0.5 else { return }
             measuredHeight = height
+            heightPending = true
             let parent = parent
             DispatchQueue.main.async { parent?.onHeight(height) }
         }
@@ -1101,7 +1170,7 @@ struct NoteSourceView: NSViewRepresentable {
         static var typing: [NSAttributedString.Key: Any] {
             if let typingCache, typingCache.signature == NoteTypeface.signature { return typingCache.attributes }
             let (size, weight, line, _, after) = NoteMetrics.text(.p)
-            let attributes: [NSAttributedString.Key: Any] = [.font: NoteTypeface.platformFont(size: size, weight: weight), .foregroundColor: NSColor.labelColor,
+            let attributes: [NSAttributedString.Key: Any] = [.font: NoteTypeface.platformFont(size: size, weight: weight), .foregroundColor: NoteInk.text,
                     .paragraphStyle: paragraph(first: NoteMetrics.gutter, head: NoteMetrics.gutter, line: line, before: 0, after: after),
                     .baselineOffset: NoteTypeface.baselineOffset(size: size, line: line)]
             typingCache = (NoteTypeface.signature, attributes)
@@ -1238,7 +1307,11 @@ struct NoteSourceView: NSViewRepresentable {
             default: break
             }
             let style = Self.paragraph(first: first, head: head, line: line, before: metrics.before, after: metrics.after)
-            let color: NSColor = kind == .quote ? .secondaryLabelColor : .labelColor
+            let color: NSColor = switch kind {
+            case .quote: NoteInk.quote
+            case .h1, .h2, .h3: NoteInk.heading
+            default: NoteInk.text
+            }
             storage.addAttributes([.font: font, .foregroundColor: color, .paragraphStyle: style,
                                    .baselineOffset: NoteTypeface.baselineOffset(size: metrics.size, line: line)], range: range)
 
@@ -1299,25 +1372,20 @@ struct NoteSourceView: NSViewRepresentable {
                 switch span.kind {
                 case .code:
                     storage.addAttribute(.backgroundColor, value: NoteReaderText.codeBackgroundColor, range: span.inner)
-                    storage.addAttribute(.foregroundColor, value: NSColor.systemPink.blended(withFraction: 0.35, of: .labelColor) ?? .labelColor, range: span.inner)
+                    storage.addAttribute(.foregroundColor, value: NoteInk.code, range: span.inner)
                 case .strike:
                     storage.addAttributes([.strikethroughStyle: NSUnderlineStyle.single.rawValue, .foregroundColor: NSColor.secondaryLabelColor], range: span.inner)
                 case .highlight:
-                    storage.addAttribute(.backgroundColor, value: NSColor.systemYellow.withAlphaComponent(0.35), range: span.inner)
+                    storage.addAttribute(.backgroundColor, value: NoteInk.highlight, range: span.inner)
                 case .noteLink:
                     let known = span.target.map { parent?.knownNotes.contains($0) ?? true } ?? false
                     var attributes: [NSAttributedString.Key: Any] = [
                         .foregroundColor: known ? NSColor.controlAccentColor : NSColor.tertiaryLabelColor,
-                        .underlineStyle: NSUnderlineStyle.single.rawValue,
-                        .underlineColor: (known ? NSColor.controlAccentColor : NSColor.tertiaryLabelColor).withAlphaComponent(0.4),
                     ]
                     if known, let target = span.target { attributes[.noteLink] = target }
                     storage.addAttributes(attributes, range: span.inner)
                 case .link:
-                    var attributes: [NSAttributedString.Key: Any] = [
-                        .foregroundColor: NSColor.controlAccentColor, .underlineStyle: NSUnderlineStyle.single.rawValue,
-                        .underlineColor: NSColor.controlAccentColor.withAlphaComponent(0.4),
-                    ]
+                    var attributes: [NSAttributedString.Key: Any] = [.foregroundColor: NSColor.controlAccentColor]
                     if let target = span.target, let url = URL(string: target) { attributes[.noteURL] = url }
                     storage.addAttributes(attributes, range: span.inner)
                 case .math where shown:
@@ -1614,6 +1682,30 @@ final class NoteSourceTextView: NSTextView {
     var placeholder = ""
     private var hoveredRange: NSRange?
 
+    /// A scroll to the caret waits until the view has its new height: the editor learns it a moment after an edit,
+    /// and scrolling a view that's still too short moved the page (pasting jumped away from the caret).
+    private var pendingScroll: NSRange?
+
+    override func scrollRangeToVisible(_ range: NSRange) {
+        pendingScroll = range
+        DispatchQueue.main.async { [weak self] in self?.flushScroll() }
+        // In case the height never arrives (it didn't change after all, or the view went away).
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { [weak self] in self?.flushScroll(force: true) }
+    }
+
+    func flushScroll(force: Bool = false) {
+        guard let range = pendingScroll, force || coordinator?.heightPending != true else { return }
+        pendingScroll = nil
+        guard NSMaxRange(range) <= (textStorage?.length ?? 0) else { return }
+        super.scrollRangeToVisible(range)
+    }
+
+    /// The text wraps at the width the view is given, which can differ from the last width SwiftUI measured it at.
+    override func setFrameSize(_ newSize: NSSize) {
+        super.setFrameSize(newSize)
+        coordinator?.frameWidthChanged(newSize.width)
+    }
+
     /// Typing registers undo actions that point at this view without retaining it; they go with the view.
     override func viewWillMove(toWindow newWindow: NSWindow?) {
         if newWindow !== window, let undoManager = window?.undoManager {
@@ -1714,19 +1806,28 @@ final class NoteSourceTextView: NSTextView {
 
     override func paste(_ sender: Any?) {
         if pasteImage() { return }
-        let pasteboard = NSPasteboard.general
+        if !paste(from: .general) { super.paste(sender) }
+    }
+
+    /// Pastes the pasteboard's text: the editor's own as is, HTML (a web page's tables, lists and bold) and other
+    /// text as markdown. False when it has no text.
+    @discardableResult
+    func paste(from pasteboard: NSPasteboard) -> Bool {
         if let source = pasteboard.string(forType: Self.sourceType) {
             insertText(source, replacementRange: selectedRange())
-            return
+            return true
         }
-        guard var text = pasteboard.string(forType: .string) else { return super.paste(sender) }
+        let html = NotePaste.markdown(fromHTMLIn: pasteboard)
+        guard var text = html ?? pasteboard.string(forType: .string) else { return false }
         text = text.replacingOccurrences(of: "\r\n", with: "\n").replacingOccurrences(of: "\r", with: "\n")
+        if html == nil { text = NotePaste.tablesFromTabs(text) }
         if text.contains("\n") {
             // Markdown from elsewhere: its lists, nesting and fences in the editor's own form.
             let blocks = NoteBlock.blocks(fromMarkdown: text)
             if !blocks.isEmpty { text = NoteSource.text(blocks) }
         }
         insertText(text, replacementRange: selectedRange())
+        return true
     }
 
     override func pasteAsPlainText(_ sender: Any?) { paste(sender) }
@@ -1853,6 +1954,7 @@ struct NoteSourceView: View {
     var knownNotes: Set<ID>
     var imageURL: (String) -> URL?
     var height: CGFloat
+    var typography = NoteTypeface.signature
     var placeholder = "Start writing"
     var onChange: ([NoteBlock]) -> Void
     var onHeight: (CGFloat) -> Void

@@ -480,7 +480,8 @@ struct NoteTable: Equatable {
     var markdown: String {
         let widths = (0..<columnCount).map { c in max(3, ([header] + rows).map { $0[c].count }.max() ?? 0) }
         func line(_ row: [String]) -> String {
-            "| " + row.enumerated().map { c, cell in cell.padding(toLength: widths[c], withPad: " ", startingAt: 0) }.joined(separator: " | ") + " |"
+            // Padded by characters: NSString's `padding(toLength:)` counts UTF-16 units and cut Bengali and emoji cells short.
+            "| " + row.enumerated().map { c, cell in cell + String(repeating: " ", count: max(0, widths[c] - cell.count)) }.joined(separator: " | ") + " |"
         }
         let rule = alignments.enumerated().map { c, align -> String in
             let dashes = String(repeating: "-", count: widths[c] - (align == .leading ? 0 : align == .center ? 2 : 1))

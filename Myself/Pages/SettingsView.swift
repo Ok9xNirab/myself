@@ -90,6 +90,7 @@ private struct TypographySettings: View {
     @AppStorage(PrefKey.noteFont) private var family = NoteFontFamily.system.rawValue
     @AppStorage(PrefKey.noteFontSize) private var size = Double(NoteTypeface.defaultSize)
     @AppStorage(PrefKey.noteLineHeight) private var lineHeight = Double(NoteTypeface.defaultLineHeight)
+    @AppStorage(PrefKey.hideMarkdown) private var hideMarkdown = true
 
     private var isDefault: Bool {
         family == NoteFontFamily.system.rawValue && size == Double(NoteTypeface.defaultSize) && lineHeight == Double(NoteTypeface.defaultLineHeight)
@@ -106,6 +107,12 @@ private struct TypographySettings: View {
                     .font(.system(size: 11)).foregroundStyle(.secondary)
             }
             Section("Preview") { preview }
+            Section("Editor") {
+                Toggle(isOn: $hideMarkdown) {
+                    Text("Hide Markdown")
+                    Text("Markers like ** and ## show only on the line you're editing.")
+                }
+            }
         }
         .formStyle(.grouped)
         .fixedSize(horizontal: false, vertical: true)

@@ -9,11 +9,14 @@ enum NoteReaderText {
     /// Marks a heading's paragraph with its block's ID, so the side rail's outline can scroll to it.
     static let headingKey = NSAttributedString.Key("MySelfNoteHeading")
 
-    /// The top of each heading in a laid-out text view, by block ID, in the container's coordinates.
+    /// Marks the first character of every block with its ID, so switching to and from the editor keeps the place.
+    static let blockKey = NSAttributedString.Key("MySelfNoteBlock")
+
+    /// The top of each block (headings included) in a laid-out text view, by block ID, in the container's coordinates.
     static func headingOffsets(_ layout: NSLayoutManager, _ container: NSTextContainer) -> [ID: CGFloat] {
         guard let storage = layout.textStorage, storage.length > 0 else { return [:] }
         var offsets: [ID: CGFloat] = [:]
-        storage.enumerateAttribute(headingKey, in: NSRange(location: 0, length: storage.length)) { value, range, _ in
+        storage.enumerateAttribute(blockKey, in: NSRange(location: 0, length: storage.length)) { value, range, _ in
             guard let id = value as? ID, offsets[id] == nil else { return }
             let glyphs = layout.glyphRange(forCharacterRange: NSRange(location: range.location, length: 1), actualCharacterRange: nil)
             offsets[id] = layout.lineFragmentRect(forGlyphAt: glyphs.location, effectiveRange: nil).minY
@@ -59,7 +62,7 @@ enum NoteReaderText {
         }
 
         let title = NSAttributedString(string: note.displayTitle, attributes: [
-            .font: NoteTypeface.platformFont(size: size * 2, weight: .bold), .foregroundColor: PlatformColor.labelCompat,
+            .font: NoteTypeface.platformFont(size: size * 2, weight: .bold), .foregroundColor: NoteInk.heading,
         ])
         paragraph(title, style(lineSpacing: NoteText.hasBengali(note.title) ? size * 0.4 : size * 0.1, after: 6))
         let place = note.location.map { "\($0) · " } ?? ""
@@ -73,6 +76,10 @@ enum NoteReaderText {
         let folded = absoluteDates ? Array(repeating: false, count: note.blocks.count) : NoteBlock.hiddenByToggles(note.blocks)
         for (index, block) in note.blocks.enumerated() {
             if folded[index] { continue }
+            let start = out.length
+            defer {
+                if out.length > start { out.addAttribute(blockKey, value: block.id, range: NSRange(location: start, length: 1)) }
+            }
             let number = numbers[index]
             let bengali = NoteText.hasBengali(block.text)
             /// Nesting: list items and the blocks inside a toggle move right by a level each.
@@ -80,7 +87,7 @@ enum NoteReaderText {
             switch block.kind {
             case .p, .quote:
                 let spacing = NoteTypeface.lineSpacing(size: size, bengali: bengali)
-                let color = block.kind == .quote ? PlatformColor.secondaryLabelCompat : PlatformColor.labelCompat
+                let color = block.kind == .quote ? NoteInk.quote : NoteInk.text
                 var paragraphStyle = style(lineSpacing: spacing, after: 8, indent: nest, lineHeight: lineHeight(size))
                 #if os(macOS)
                 if block.kind == .quote { paragraphStyle = style(lineSpacing: spacing, after: 0, lineHeight: lineHeight(size), block: quoteBlock(width - nest, nest: nest)) }
@@ -92,7 +99,7 @@ enum NoteReaderText {
                 let metrics = NoteMetrics.text(block.kind)
                 let (weight, before) = (metrics.weight, metrics.before)
                 let textSize = metrics.size
-                let heading = inline(block.text, size: textSize, weight: weight, color: .labelCompat)
+                let heading = inline(block.text, size: textSize, weight: weight, color: NoteInk.heading)
                 heading.addAttribute(headingKey, value: block.id, range: NSRange(location: 0, length: heading.length))
                 let natural = lineHeight(textSize, weight: weight)
                 paragraph(heading,
@@ -136,7 +143,7 @@ enum NoteReaderText {
                         .font: digits, .foregroundColor: PlatformColor.secondaryLabelCompat,
                     ])
                 }
-                let text = inline(block.text, size: size, weight: .regular, color: done ? .tertiaryLabelCompat : .labelCompat)
+                let text = inline(block.text, size: size, weight: .regular, color: done ? .tertiaryLabelCompat : NoteInk.text)
                 if done {
                     text.addAttribute(.strikethroughStyle, value: NSUnderlineStyle.single.rawValue, range: NSRange(location: 0, length: text.length))
                 }
@@ -176,15 +183,15 @@ enum NoteReaderText {
                 let cellSize = size * 0.93
                 #if os(macOS)
                 // Each cell is a paragraph in its own NSTextTableBlock.
-                let grid = tableGrid(table, width: width)
+                let grid = tableGrid(table, width: width, drawsBorders: absoluteDates)
                 spacer(8)
                 for (r, row) in ([table.header] + table.rows).enumerated() {
                     for (c, cell) in row.enumerated() {
-                        let text = inline(NoteTable.display(cell), size: cellSize, weight: r == 0 ? .semibold : .regular, color: .labelCompat)
+                        let text = inline(NoteTable.display(cell), size: cellSize, weight: r == 0 ? .semibold : .regular, color: NoteInk.text)
                         if text.length == 0 { text.append(NSAttributedString(string: " ", attributes: [.font: PlatformFont.systemFont(ofSize: cellSize)])) }
                         paragraph(text, style(lineSpacing: NoteTypeface.lineSpacing(size: cellSize, bengali: NoteText.hasBengali(cell)), after: 0,
                                               lineHeight: lineHeight(cellSize), alignment: alignment(table.alignments[c]),
-                                              block: tableCell(grid, row: r, column: c)))
+                                              block: tableCell(grid, row: r, column: c, drawsBorders: absoluteDates)))
                     }
                 }
                 spacer(14)
@@ -195,7 +202,7 @@ enum NoteReaderText {
                     let line = NSMutableAttributedString()
                     for (c, cell) in row.enumerated() {
                         if c > 0 { line.append(NSAttributedString(string: "\t", attributes: [.font: PlatformFont.systemFont(ofSize: cellSize)])) }
-                        line.append(inline(NoteTable.display(cell), size: cellSize, weight: r == 0 ? .semibold : .regular, color: .labelCompat))
+                        line.append(inline(NoteTable.display(cell), size: cellSize, weight: r == 0 ? .semibold : .regular, color: NoteInk.text))
                     }
                     let paragraphStyle = style(lineSpacing: 0, before: r == 0 ? 8 : 0, after: r == table.rows.count ? 14 : 4) as! NSMutableParagraphStyle
                     paragraphStyle.tabStops = stops
@@ -249,16 +256,16 @@ enum NoteReaderText {
                 if style.contains(.code) {
                     attributes[.font] = NoteTypeface.platformFont(size: size * 0.86, weight: bold, monospaced: true)
                     attributes[.backgroundColor] = codeBackground
+                    if color != PlatformColor.tertiaryLabelCompat { attributes[.foregroundColor] = NoteInk.code }
                 } else {
                     attributes[.font] = NoteTypeface.platformFont(size: size, weight: bold, italic: style.contains(.italic))
                 }
                 if style.contains(.strike) { attributes[.strikethroughStyle] = NSUnderlineStyle.single.rawValue }
-                if style.contains(.highlight) { attributes[.backgroundColor] = PlatformColor.systemOrange.withAlphaComponent(0.28) }
+                if style.contains(.highlight) { attributes[.backgroundColor] = NoteInk.highlight }
                 if let link { attributes[.link] = link }
                 if let note {
                     if isKnownNote(note) {
                         attributes[.link] = noteLink(note)
-                        attributes[.backgroundColor] = PlatformColor.controlAccentCompat.withAlphaComponent(0.09)
                     } else {
                         attributes[.foregroundColor] = PlatformColor.tertiaryLabelCompat
                         attributes[.underlineStyle] = NSUnderlineStyle.single.rawValue
@@ -392,26 +399,33 @@ enum NoteReaderText {
         return sized(block, width: width, inset: 2 * 12 + 2 * 0.5)
     }
 
-    private static func tableGrid(_ table: NoteTable, width: CGFloat) -> NSTextTable {
+    /// On screen (`drawsBorders` false) the borders and header are drawn by `NoteTableLayoutManager` from the laid-out
+    /// cells: AppKit's own table borders draw only in part when the view redraws a piece of itself. Exports keep them.
+    private static func tableGrid(_ table: NoteTable, width: CGFloat, drawsBorders: Bool) -> NSTextTable {
         let grid = NSTextTable()
         grid.numberOfColumns = table.columnCount
         grid.collapsesBorders = true
         grid.hidesEmptyCells = false
         grid.layoutAlgorithm = .automaticLayoutAlgorithm
-        grid.setWidth(1, type: .absoluteValueType, for: .border)
-        grid.setBorderColor(.separatorColor)
+        if drawsBorders {
+            grid.setWidth(1, type: .absoluteValueType, for: .border)
+            grid.setBorderColor(.separatorColor)
+        }
         return sized(grid, width: width, inset: 2) as! NSTextTable
     }
 
-    private static func tableCell(_ grid: NSTextTable, row: Int, column: Int) -> NSTextTableBlock {
+    private static func tableCell(_ grid: NSTextTable, row: Int, column: Int, drawsBorders: Bool) -> NSTextTableBlock {
         let cell = NSTextTableBlock(table: grid, startingRow: row, rowSpan: 1, startingColumn: column, columnSpan: 1)
-        cell.setWidth(1, type: .absoluteValueType, for: .border)
-        cell.setBorderColor(.separatorColor)
-        cell.setWidth(10, type: .absoluteValueType, for: .padding, edge: .minX)
-        cell.setWidth(10, type: .absoluteValueType, for: .padding, edge: .maxX)
-        cell.setWidth(6, type: .absoluteValueType, for: .padding, edge: .minY)
-        cell.setWidth(6, type: .absoluteValueType, for: .padding, edge: .maxY)
-        if row == 0 { cell.backgroundColor = .dynamic(light: 0xF0F0F2, dark: 0x323234) }
+        let border: CGFloat = drawsBorders ? 1 : 0
+        if drawsBorders {
+            cell.setWidth(1, type: .absoluteValueType, for: .border)
+            cell.setBorderColor(.separatorColor)
+        }
+        cell.setWidth(12 + 1 - border, type: .absoluteValueType, for: .padding, edge: .minX)
+        cell.setWidth(12 + 1 - border, type: .absoluteValueType, for: .padding, edge: .maxX)
+        cell.setWidth(8, type: .absoluteValueType, for: .padding, edge: .minY)
+        cell.setWidth(8, type: .absoluteValueType, for: .padding, edge: .maxY)
+        if row == 0, drawsBorders { cell.backgroundColor = .dynamic(light: 0xF0F0F2, dark: 0x323234) }
         return cell
     }
 
@@ -441,41 +455,85 @@ enum NoteReaderText {
 extension NoteReaderText {
     /// A table block drawn as a picture `width` points wide at most, for the editor to show in place of its markdown.
     /// The picture draws itself again in each appearance, so its colours follow light and dark mode.
-    static func tableImage(_ markdown: String, width: CGFloat, isKnownNote: @escaping (ID) -> Bool) -> NSImage? {
+    /// A table drawn as a picture for the editor, Bear-style: a rounded outline, thin rules, a tinted header row.
+    /// Columns take their text's width and share the column when they don't fit; cells wrap.
+    static func tableImage(_ markdown: String, width: CGFloat, isKnownNote: (ID) -> Bool) -> NSImage? {
         let table = NoteTable(markdown)
-        guard table.columnCount > 0 else { return nil }
-        let size = NoteTypeface.bodySize
-        let cellSize = size * 0.93
-        let text = NSMutableAttributedString()
-        let grid = tableGrid(table, width: width)
-        for (r, row) in ([table.header] + table.rows).enumerated() {
-            for (c, cell) in row.enumerated() {
-                let line = inline(NoteTable.display(cell), size: cellSize, weight: r == 0 ? .semibold : .regular, color: .labelCompat, isKnownNote: isKnownNote)
-                if line.length == 0 { line.append(NSAttributedString(string: " ", attributes: [.font: PlatformFont.systemFont(ofSize: cellSize)])) }
-                line.append(NSAttributedString(string: "\n"))
-                line.addAttribute(.paragraphStyle, value: style(lineSpacing: NoteTypeface.lineSpacing(size: cellSize, bengali: NoteText.hasBengali(cell)), after: 0,
-                                                                lineHeight: lineHeight(cellSize), alignment: alignment(table.alignments[c]),
-                                                                block: tableCell(grid, row: r, column: c)),
-                                  range: NSRange(location: 0, length: line.length))
-                text.append(line)
+        let columns = table.columnCount
+        guard columns > 0, width > 40 else { return nil }
+        let size = NoteTypeface.bodySize * 0.93
+        let padX: CGFloat = 12, padY: CGFloat = 8
+        let rows = [table.header] + table.rows
+        let cells: [[NSAttributedString]] = rows.enumerated().map { r, row in
+            (0..<columns).map { c in
+                let source = c < row.count ? NoteTable.display(row[c]) : ""
+                let text = inline(source, size: size, weight: r == 0 ? .semibold : .regular, color: NoteInk.text, isKnownNote: isKnownNote)
+                let style = NSMutableParagraphStyle()
+                style.alignment = alignment(c < table.alignments.count ? table.alignments[c] : .leading)
+                style.lineSpacing = 4
+                text.addAttribute(.paragraphStyle, value: style, range: NSRange(location: 0, length: text.length))
+                return text
             }
         }
-        let storage = NSTextStorage(attributedString: text)
-        let layout = NSLayoutManager()
-        let container = NSTextContainer(size: NSSize(width: width, height: .greatestFiniteMagnitude))
-        container.lineFragmentPadding = 2
-        layout.addTextContainer(container)
-        storage.addLayoutManager(layout)
-        layout.ensureLayout(for: container)
-        let used = layout.usedRect(for: container)
-        guard used.height > 0 else { return nil }
-        let imageSize = NSSize(width: min(width, ceil(used.maxX) + 1), height: ceil(used.maxY) + 1)
-        return NSImage(size: imageSize, flipped: true) { _ in
-            // The storage owns the layout manager, so the image keeps it alive.
-            _ = storage
-            let glyphs = layout.glyphRange(for: container)
-            layout.drawBackground(forGlyphRange: glyphs, at: .zero)
-            layout.drawGlyphs(forGlyphRange: glyphs, at: .zero)
+        let options: NSString.DrawingOptions = [.usesLineFragmentOrigin, .usesFontLeading]
+        // Each column's unwrapped width, then shrink the wide ones until the table fits.
+        var widths = (0..<columns).map { c in
+            max(56, cells.map { ceil($0[c].boundingRect(with: NSSize(width: 10_000, height: 10_000), options: options).width) }.max() ?? 0) + padX * 2
+        }
+        let available = width - 1
+        if widths.reduce(0, +) > available {
+            var fair = available / CGFloat(columns)
+            var fixed = widths.filter { $0 <= fair }
+            // Narrow columns keep their width; the rest share what's left.
+            for _ in 0..<columns {
+                let wide = columns - fixed.count
+                guard wide > 0 else { break }
+                fair = (available - fixed.reduce(0, +)) / CGFloat(wide)
+                let next = widths.filter { $0 <= fair }
+                if next.count == fixed.count { break }
+                fixed = next
+            }
+            widths = widths.map { $0 <= fair ? $0 : max(56, floor(fair)) }
+        }
+        let heights = cells.map { row in
+            row.enumerated().map { c, text in
+                ceil(text.boundingRect(with: NSSize(width: widths[c] - padX * 2, height: 10_000), options: options).height)
+            }.max().map { max($0, ceil(size * 1.4)) + padY * 2 } ?? 0
+        }
+        let total = NSSize(width: ceil(widths.reduce(0, +)) + 1, height: ceil(heights.reduce(0, +)) + 1)
+        return NSImage(size: total, flipped: true) { _ in
+            let frame = NSRect(origin: .zero, size: total).insetBy(dx: 0.5, dy: 0.5)
+            let outline = NSBezierPath(roundedRect: frame, xRadius: 6, yRadius: 6)
+            let dark = NSAppearance.currentDrawing().isDark
+            NSGraphicsContext.saveGraphicsState()
+            outline.addClip()
+            (dark ? NSColor(white: 1, alpha: 0.07) : NSColor(srgbRed: 0.96, green: 0.96, blue: 0.97, alpha: 1)).setFill()
+            NSRect(x: 0, y: 0, width: total.width, height: heights[0]).fill()
+            let rule = dark ? NSColor(white: 1, alpha: 0.14) : NSColor(srgbRed: 0.87, green: 0.87, blue: 0.89, alpha: 1)
+            rule.setFill()
+            var y: CGFloat = 0
+            for h in heights.dropLast() {
+                y += h
+                NSRect(x: 0, y: y - 0.5, width: total.width, height: 1).fill()
+            }
+            var x: CGFloat = 0
+            for w in widths.dropLast() {
+                x += w
+                NSRect(x: x - 0.5, y: 0, width: 1, height: total.height).fill()
+            }
+            y = 0
+            for (r, row) in cells.enumerated() {
+                x = 0
+                for (c, text) in row.enumerated() {
+                    text.draw(with: NSRect(x: x + padX, y: y + padY, width: widths[c] - padX * 2, height: heights[r] - padY * 2), options: options)
+                    x += widths[c]
+                }
+                y += heights[r]
+            }
+            NSGraphicsContext.restoreGraphicsState()
+            rule.setStroke()
+            outline.lineWidth = 1
+            outline.stroke()
             return true
         }
     }
@@ -520,6 +578,7 @@ struct NoteReaderView: NSViewRepresentable {
 
     func makeNSView(context: Context) -> NSTextView {
         let view = ReaderTextView(usingTextLayoutManager: false)
+        view.textContainer?.replaceLayoutManager(NoteTableLayoutManager())
         view.coordinator = context.coordinator
         view.delegate = context.coordinator
         view.isEditable = false
@@ -531,7 +590,7 @@ struct NoteReaderView: NSViewRepresentable {
         view.isVerticallyResizable = false
         view.isHorizontallyResizable = false
         view.layoutManager?.delegate = context.coordinator
-        view.linkTextAttributes = [.foregroundColor: NSColor.controlAccentColor, .underlineStyle: NSUnderlineStyle.single.rawValue,
+        view.linkTextAttributes = [.foregroundColor: NSColor.controlAccentColor,
                                    .cursor: NSCursor.pointingHand]
         return view
     }
@@ -556,10 +615,23 @@ struct NoteReaderView: NSViewRepresentable {
     /// Builds the shown text for the view's own width whenever that changes.
     final class ReaderTextView: NSTextView {
         weak var coordinator: Coordinator?
+        private var rebuildWork: DispatchWorkItem?
 
         override func setFrameSize(_ newSize: NSSize) {
             super.setFrameSize(newSize)
             guard let coordinator, newSize.width > 0, abs(newSize.width - coordinator.width) > 0.5 else { return }
+            // While the width keeps changing (the sidebar sliding), a long note is built again once it settles.
+            rebuildWork?.cancel()
+            if coordinator.width > 0, (textStorage?.length ?? 0) > NoteSourceView.Coordinator.liveResizeLimit {
+                let work = DispatchWorkItem { [weak self] in
+                    guard let self, let coordinator = self.coordinator, abs(self.frame.width - coordinator.width) > 0.5 else { return }
+                    coordinator.width = self.frame.width
+                    coordinator.rebuild(self)
+                }
+                rebuildWork = work
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.15, execute: work)
+                return
+            }
             coordinator.width = newSize.width
             coordinator.rebuild(self)
         }
@@ -782,4 +854,68 @@ struct NoteReaderView: UIViewRepresentable {
     }
 }
 
+#endif
+
+#if os(macOS)
+/// Draws reader mode's tables: a rounded outline, a tinted header and thin rules, from each cell's laid-out frame.
+/// Every cell of a table is drawn whenever any of it is, so a partial redraw never leaves a border out.
+final class NoteTableLayoutManager: NSLayoutManager {
+    private struct Cell { let row: Int, column: Int, rect: NSRect }
+
+    override func drawBackground(forGlyphRange glyphsToShow: NSRange, at origin: NSPoint) {
+        let tables = self.tables(in: glyphsToShow)
+        let dark = NSAppearance.currentDrawing().isDark
+        let header = dark ? NSColor(white: 1, alpha: 0.07) : NSColor(srgbRed: 0.96, green: 0.96, blue: 0.97, alpha: 1)
+        let rule = dark ? NSColor(white: 1, alpha: 0.14) : NSColor(srgbRed: 0.87, green: 0.87, blue: 0.89, alpha: 1)
+        let drawn = tables.map { cells -> (NSBezierPath, [Cell], NSRect) in
+            let frame = cells.reduce(NSRect.null) { $0.union($1.rect) }.offsetBy(dx: origin.x, dy: origin.y).insetBy(dx: 0.5, dy: 0.5)
+            return (NSBezierPath(roundedRect: frame, xRadius: 6, yRadius: 6), cells, frame)
+        }
+        // The header first, so a selection drawn by `super` shows over it.
+        for (outline, cells, _) in drawn {
+            NSGraphicsContext.saveGraphicsState()
+            outline.addClip()
+            header.setFill()
+            for cell in cells where cell.row == 0 { cell.rect.offsetBy(dx: origin.x, dy: origin.y).fill() }
+            NSGraphicsContext.restoreGraphicsState()
+        }
+        super.drawBackground(forGlyphRange: glyphsToShow, at: origin)
+        for (outline, cells, frame) in drawn {
+            rule.setFill()
+            for cell in cells {
+                let rect = cell.rect.offsetBy(dx: origin.x, dy: origin.y)
+                if rect.maxY < frame.maxY - 2 { NSRect(x: rect.minX, y: rect.maxY - 0.5, width: rect.width, height: 1).fill() }
+                if rect.maxX < frame.maxX - 2 { NSRect(x: rect.maxX - 0.5, y: rect.minY, width: 1, height: rect.height).fill() }
+            }
+            rule.setStroke()
+            outline.lineWidth = 1
+            outline.stroke()
+        }
+    }
+
+    /// The cells of every table that has a glyph in `glyphs`.
+    private func tables(in glyphs: NSRange) -> [[Cell]] {
+        guard let storage = textStorage, storage.length > 0 else { return [] }
+        let chars = characterRange(forGlyphRange: glyphs, actualGlyphRange: nil)
+        var seen = Set<ObjectIdentifier>()
+        var ranges: [NSRange] = []
+        storage.enumerateAttribute(.paragraphStyle, in: chars) { value, range, _ in
+            guard let cell = (value as? NSParagraphStyle)?.textBlocks.last as? NSTextTableBlock,
+                  seen.insert(ObjectIdentifier(cell.table)).inserted else { return }
+            ranges.append(storage.range(of: cell.table, at: range.location))
+        }
+        return ranges.map { range in
+            var cells: [Cell] = []
+            var seenCells = Set<ObjectIdentifier>()
+            storage.enumerateAttribute(.paragraphStyle, in: range) { value, run, _ in
+                guard let block = (value as? NSParagraphStyle)?.textBlocks.last as? NSTextTableBlock,
+                      seenCells.insert(ObjectIdentifier(block)).inserted else { return }
+                let glyph = glyphIndexForCharacter(at: run.location)
+                guard glyph < numberOfGlyphs else { return }
+                cells.append(Cell(row: block.startingRow, column: block.startingColumn, rect: boundsRect(for: block, at: glyph, effectiveRange: nil)))
+            }
+            return cells
+        }
+    }
+}
 #endif

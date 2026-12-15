@@ -34,7 +34,7 @@ struct NoteEditor: View {
     @State private var editorWidth: CGFloat = 0
     @AppStorage(PrefKey.paperWidth) private var paperWidthSetting = PaperWidth.comfortable
     /// Bear's "Hide Markdown": markers show only on the block being typed in.
-    @AppStorage(PrefKey.hideMarkdown) private var hideMarkdown = false
+    @AppStorage(PrefKey.hideMarkdown) private var hideMarkdown = true
     /// Read so the editor draws again when Settings › Typography changes; the fonts read them through
     /// `NoteTypeface`.
     @AppStorage(PrefKey.noteFont) private var fontFamily = NoteFontFamily.system.rawValue
@@ -104,7 +104,10 @@ struct NoteEditor: View {
                 }
                 .scrollPosition($scrollPosition)
                 .onScrollGeometryChange(for: CGPoint.self) { CGPoint(x: $0.contentInsets.top, y: $0.contentOffset.y) } action: { scrollOffset.point = $1 }
-                .onGeometryChange(for: CGSize.self) { $0.size } action: { (paperWidth, scrollHeight) = ($0.width, $0.height) }
+                // Only the breakpoints the page uses are kept, so resizing (the sidebar sliding in) doesn't redraw the editor
+                // on every frame.
+                .onGeometryChange(for: CGFloat.self) { $0.size.width < 560 ? 500 : $0.size.width < 640 ? 600 : 780 } action: { paperWidth = $0 }
+                .onGeometryChange(for: CGFloat.self) { $0.size.height.rounded() } action: { scrollHeight = $0 }
                 .onScrollPhaseChange { _, phase in if phase.isScrolling { hoverLink(nil, rect: .zero) } }
                 .coordinateSpace(.named(Self.linkSpace))
                 .overlay(alignment: .topLeading) {
@@ -126,7 +129,7 @@ struct NoteEditor: View {
             // Nothing scrolls under the toolbar: views drawn in their own layer (a clipped icon tile) were painted
             // over the toolbar's edge effect, on top of the breadcrumb.
             .clipped()
-            .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { editorWidth = $0 }
+            .onGeometryChange(for: CGFloat.self) { $0.size.width >= 980 ? 980 : $0.size.width >= 760 ? 760 : 0 } action: { editorWidth = $0 }
             Divider()
             statusBar
         }
@@ -451,7 +454,27 @@ struct NoteEditor: View {
             slash = nil
             store.saveUnsavedNotes()
         }
+        // Keep the place: the block at the top of the view, and how far into it the page is scrolled.
+        let inset = scrollOffset.point.x
+        let top = inset - textOrigin.point.y
+        let offsets = reading ? headings : source.blockOffsets()
+        let anchor = offsets.filter { $0.value <= top + 1 }.max { $0.value < $1.value }
+        headings = [:]
         store.setReaderMode(note.id, !reading)
+        guard let (id, y) = anchor else { return }
+        let delta = top - y
+        let toReader = reading
+        Task { @MainActor in
+            // The other view lays out and reports its blocks over the next frames.
+            for _ in 0..<40 {
+                try? await Task.sleep(for: .milliseconds(25))
+                guard reading == toReader, let offset = toReader ? headings[id] : source.offset(of: id) else { continue }
+                try? await Task.sleep(for: .milliseconds(25))
+                let fresh = (toReader ? headings[id] : source.offset(of: id)) ?? offset
+                scrollPosition.scrollTo(y: max(-inset, scrollOffset.point.y + textOrigin.point.y + fresh + delta - inset))
+                return
+            }
+        }
     }
 
     private var pageMenu: some View {

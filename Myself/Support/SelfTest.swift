@@ -137,6 +137,7 @@ enum SelfTest {
         }
         #if os(macOS)
         failures += editorKeys()
+        failures += editorPaste()
         #endif
         let reparsed = NoteSource.parse(NoteSource.text(tricky), previous: tricky).map(\.block)
         check(reparsed[4].collapsed == true, "editor text: a toggle lost its folded state")
@@ -342,8 +343,144 @@ extension SelfTest {
         if latest.last?.kind != .code || latest.last?.text != "x = 1" || !text.string.hasSuffix("```\nx = 1\n```") {
             failures.append("editor keys: ``` and Return should open a code block, got \(text.string.debugDescription)")
         }
+        // The text wraps at the view's width, whatever width it was last measured at; a long note once resizing settles.
+        type(String(repeating: "Long enough to wrap again only after the resize. ", count: 60))
+        for width in [900.0, 420.0] {
+            host.frame.size.width = width
+            host.layoutSubtreeIfNeeded()
+            RunLoop.current.run(until: Date().addingTimeInterval(0.3))
+            host.layoutSubtreeIfNeeded()
+            let wraps = text.textContainer?.containerSize.width ?? 0
+            if abs(wraps - text.frame.width) > 1 {
+                failures.append("editor: text wraps at \(wraps) in a view \(text.frame.width) wide")
+            }
+        }
         window.contentView = nil
         return failures
+    }
+
+    /// Pastes a web page's table (HTML, and the same as tab-separated text) and pastes into a scrolled note.
+    static func editorPaste() -> [String] {
+        var failures: [String] = []
+        let tsv = """
+        গুরুত্বপূর্ণ কবি
+
+        কবি\tকেন মনে রাখবেন
+        লুইপা ⭐\tচর্যাপদের আদি কবি; প্রথম পদটি তাঁর রচিত
+        কাহ্নপা ⭐\tসবচেয়ে বেশি পদ (১৩টি); অন্য নাম কৃষ্ণাচার্য
+        সরহপা\t৪টি পদ
+        """
+        let html = """
+        <meta charset="utf-8"><h3>গুরুত্বপূর্ণ কবি</h3><table><thead><tr><th>কবি</th><th>কেন মনে রাখবেন</th></tr></thead>
+        <tbody><tr><td><strong>লুইপা</strong> ⭐</td><td>চর্যাপদের <strong>আদি কবি</strong>; প্রথম পদটি</td></tr>
+        <tr><td>সরহপা</td><td>৪টি পদ | দুই</td></tr></tbody></table><p>After <em>the</em> table.</p><ul><li>one</li><li>two</li></ul>
+        """
+        let pasteboard = NSPasteboard(name: NSPasteboard.Name("MySelfSelfTest-\(UUID().uuidString)"))
+        defer { pasteboard.releaseGlobally() }
+
+        func paste(_ fill: (NSPasteboard) -> Void) -> [NoteBlock] {
+            var latest: [NoteBlock] = []
+            let controller = NoteSourceController()
+            let view = NoteSourceView(note: Note(categoryID: "nc1", blocks: [NoteBlock()]), controller: controller, hideMarkdown: true, knownNotes: [],
+                                      imageURL: { _ in nil }, height: 0, onChange: { latest = $0 }, onHeight: { _ in }, onExitTop: {},
+                                      onOpenImage: { _ in }, onOpenNote: { _ in }, onHoverNote: { _, _ in }, onPasteImage: { _, _ in },
+                                      onSlash: { _ in }, slashKey: { _ in false }, onLinkPicker: { _, _ in }, onHeadings: { _ in }).frame(width: 600)
+            let host = NSHostingView(rootView: view)
+            host.frame = NSRect(x: 0, y: 0, width: 600, height: 400)
+            host.layoutSubtreeIfNeeded()
+            pasteboard.clearContents()
+            fill(pasteboard)
+            (controller.textView as? NoteSourceTextView)?.paste(from: pasteboard)
+            return latest
+        }
+
+        let fromText = paste { $0.setString(tsv, forType: .string) }
+        if let table = fromText.first(where: { $0.kind == .table }).map({ NoteTable($0.text) }) {
+            if table.header != ["কবি", "কেন মনে রাখবেন"] || table.rows.count != 3 || table.rows[0][0] != "লুইপা ⭐" {
+                failures.append("paste: tab-separated table read as \(table.header) \(table.rows)")
+            }
+        } else {
+            failures.append("paste: tab-separated lines didn't become a table: \(fromText.map { ($0.kind, $0.text) })")
+        }
+
+        let fromHTML = paste {
+            $0.setString(html, forType: .html)
+            $0.setString(tsv, forType: .string)
+        }
+        let kinds = fromHTML.map(\.kind)
+        if let table = fromHTML.first(where: { $0.kind == .table }).map({ NoteTable($0.text) }) {
+            if table.header != ["কবি", "কেন মনে রাখবেন"] || table.rows.count != 2 || table.rows[0][0] != "**লুইপা** ⭐"
+                || table.rows[0][1] != "চর্যাপদের **আদি কবি**; প্রথম পদটি" || NoteTable.display(table.rows[1][1]) != "৪টি পদ | দুই" {
+                failures.append("paste: HTML table read as \(table.header) \(table.rows)")
+            }
+        } else {
+            failures.append("paste: HTML table didn't become a table: \(fromHTML.map { ($0.kind, $0.text) })")
+        }
+        if kinds.first != .h3 || !kinds.contains(.bullet) || !fromHTML.contains(where: { $0.text == "After *the* table." }) {
+            failures.append("paste: HTML read as \(fromHTML.map { ($0.kind, $0.text) })")
+        }
+
+        // Pasting in the middle of a long, scrolled note keeps the page where it is.
+        let long = Note(categoryID: "nc1", blocks: (0..<120).map { NoteBlock(.p, "Paragraph \($0) with enough words to fill a line or so of the page.") })
+        let harness = PasteHarness(note: long)
+        let host = NSHostingView(rootView: harness)
+        host.frame = NSRect(x: 0, y: 0, width: 640, height: 500)
+        let window = NSWindow(contentRect: host.frame, styleMask: [.borderless], backing: .buffered, defer: false)
+        window.contentView = host
+        host.layoutSubtreeIfNeeded()
+        RunLoop.current.run(until: Date().addingTimeInterval(0.2))
+        func scrollView(_ view: NSView) -> NSScrollView? {
+            if let scroll = view as? NSScrollView { return scroll }
+            for sub in view.subviews { if let found = scrollView(sub) { return found } }
+            return nil
+        }
+        guard let scroll = scrollView(host), let text = harness.controller.textView as? NoteSourceTextView else {
+            return failures + ["paste: no scroll view in the harness"]
+        }
+        scroll.contentView.scroll(to: NSPoint(x: 0, y: 2000))
+        scroll.reflectScrolledClipView(scroll.contentView)
+        RunLoop.current.run(until: Date().addingTimeInterval(0.1))
+        let before = scroll.contentView.bounds.minY
+        // The caret on a line in view.
+        let visible = text.convert(scroll.contentView.bounds, from: scroll.contentView)
+        let glyph = text.layoutManager!.glyphIndex(for: NSPoint(x: 10, y: visible.midY), in: text.textContainer!)
+        let location = text.layoutManager!.characterIndexForGlyph(at: glyph)
+        window.makeFirstResponder(text)
+        text.setSelectedRange(NSRange(location: location, length: 0))
+        pasteboard.clearContents()
+        pasteboard.setString((0..<30).map { "Pasted line \($0)" }.joined(separator: "\n"), forType: .string)
+        text.paste(from: pasteboard)
+        RunLoop.current.run(until: Date().addingTimeInterval(0.4))
+        host.layoutSubtreeIfNeeded()
+        let after = scroll.contentView.bounds.minY
+        let caret = text.convert(text.layoutManager!.boundingRect(forGlyphRange: NSRange(location: max(0, text.layoutManager!.glyphIndexForCharacter(at: text.selectedRange().location) - 1), length: 1), in: text.textContainer!), to: scroll.contentView)
+        if after < before - 1 || !scroll.contentView.bounds.insetBy(dx: 0, dy: -2).intersects(caret) {
+            failures.append("paste: the page moved from \(before) to \(after); caret at \(caret.minY), view \(scroll.contentView.bounds)")
+        }
+        window.contentView = nil
+        return failures
+    }
+
+    /// The editor as the note page holds it: in a scroll view, its height fed back through state.
+    struct PasteHarness: View {
+        let note: Note
+        let controller = NoteSourceController()
+        @State private var height: CGFloat = 0
+
+        var body: some View {
+            ScrollView {
+                VStack(spacing: 0) {
+                    Color.clear.frame(height: 300)
+                    NoteSourceView(note: note, controller: controller, hideMarkdown: true, knownNotes: [], imageURL: { _ in nil }, height: height,
+                                   onChange: { _ in }, onHeight: { height = $0 }, onExitTop: {}, onOpenImage: { _ in }, onOpenNote: { _ in },
+                                   onHoverNote: { _, _ in }, onPasteImage: { _, _ in }, onSlash: { _ in }, slashKey: { _ in false },
+                                   onLinkPicker: { _, _ in }, onHeadings: { _ in })
+                        .frame(minHeight: height, alignment: .top)
+                    Color.clear.frame(height: 160)
+                }
+                .frame(width: 600)
+            }
+        }
     }
 
     /// Draws the note editor's text for a sample note into a PNG (`Myself -renderNoteEditor out.png [-dark]`), to check
@@ -374,6 +511,7 @@ extension SelfTest {
         | Name | Value |
         | --- | --- |
         | a | 1 |
+        | উপাদান | রাষ্ট্রের চারটি উপাদান: জনসমষ্টি, নির্দিষ্ট ভূখণ্ড, সরকার এবং সার্বভৌমত্ব। এগুলোর একটি না থাকলে রাষ্ট্র গঠিত হয় না, তাই এই ঘরটি কয়েক লাইনে ভাঙবে। |
         ---
         Last line.
         """
@@ -408,6 +546,39 @@ extension SelfTest {
             host.cacheDisplay(in: host.bounds, to: rep)
             let out = hide ? url.deletingPathExtension().appendingPathExtension("hidden.png") : url
             try? rep.representation(using: .png, properties: [:])?.write(to: out)
+        }
+        // Reader mode, drawn whole and then in 50 pt strips, as a scrolling view redraws itself.
+        let reader = NoteReaderView(note: note, imageURL: { _ in nil }, onOpenImage: { _ in }, isKnownNote: { _ in true },
+                                    onOpenNote: { _ in }, onHoverNote: { _, _ in })
+            .frame(width: 720)
+            .padding(20)
+            .background(Color(nsColor: .textBackgroundColor))
+            .environment(\.colorScheme, dark ? .dark : .light)
+        let host = NSHostingView(rootView: reader)
+        host.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
+        host.frame = NSRect(x: 0, y: 0, width: 760, height: 2400)
+        host.layoutSubtreeIfNeeded()
+        host.frame = NSRect(origin: .zero, size: NSSize(width: 760, height: max(200, host.fittingSize.height)))
+        host.layoutSubtreeIfNeeded()
+        if let rep = host.bitmapImageRepForCachingDisplay(in: host.bounds) {
+            host.cacheDisplay(in: host.bounds, to: rep)
+            try? rep.representation(using: .png, properties: [:])?.write(to: url.deletingPathExtension().appendingPathExtension("reader.png"))
+            let strips = NSImage(size: host.bounds.size)
+            strips.lockFocus()
+            var y: CGFloat = 0
+            while y < host.bounds.height {
+                let strip = NSRect(x: 0, y: y, width: host.bounds.width, height: min(50, host.bounds.height - y))
+                if let piece = host.bitmapImageRepForCachingDisplay(in: strip) {
+                    host.cacheDisplay(in: strip, to: piece)
+                    // The host is flipped; the image isn't.
+                    piece.draw(in: NSRect(x: 0, y: host.bounds.height - strip.maxY, width: strip.width, height: strip.height))
+                }
+                y += 50
+            }
+            strips.unlockFocus()
+            if let tiff = strips.tiffRepresentation, let bitmap = NSBitmapImageRep(data: tiff) {
+                try? bitmap.representation(using: .png, properties: [:])?.write(to: url.deletingPathExtension().appendingPathExtension("strips.png"))
+            }
         }
     }
 }

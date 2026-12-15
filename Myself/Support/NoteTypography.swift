@@ -166,3 +166,28 @@ enum NoteTypeface {
         max(0, (line - naturalHeight(size, monospaced: monospaced)) / 2).rounded()
     }
 }
+
+/// Note text colours, the same in the editor and reader mode: softer than the label colour, as in Bear, with darker
+/// headings, a soft green highlight.
+enum NoteInk {
+    static let text = dynamic(light: (0.24, 0.24, 0.26, 1), dark: (0.86, 0.86, 0.86, 1))
+    static let heading = dynamic(light: (0.13, 0.13, 0.15, 1), dark: (0.95, 0.95, 0.95, 1))
+    static let quote = dynamic(light: (0.42, 0.42, 0.45, 1), dark: (0.66, 0.66, 0.66, 1))
+    static let highlight = dynamic(light: (0.78, 0.95, 0.45, 0.75), dark: (0.55, 0.75, 0.2, 0.35))
+    /// Inline `code`: a muted pink.
+    static let code = dynamic(light: (0.75, 0.22, 0.38, 1), dark: (0.98, 0.52, 0.65, 1))
+
+    private static func dynamic(light: (CGFloat, CGFloat, CGFloat, CGFloat), dark: (CGFloat, CGFloat, CGFloat, CGFloat)) -> PlatformColor {
+        #if os(macOS)
+        NSColor(name: nil) { appearance in
+            let c = appearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua ? dark : light
+            return NSColor(srgbRed: c.0, green: c.1, blue: c.2, alpha: c.3)
+        }
+        #else
+        UIColor { traits in
+            let c = traits.userInterfaceStyle == .dark ? dark : light
+            return UIColor(red: c.0, green: c.1, blue: c.2, alpha: c.3)
+        }
+        #endif
+    }
+}
