@@ -1588,7 +1588,9 @@ struct NoteSourceView: NSViewRepresentable {
             for candidate in [glyphIndex, glyphIndex + 1] where candidate < layout.numberOfGlyphs {
                 let index = layout.characterIndexForGlyph(at: candidate)
                 guard index < storage.length, let glyph = storage.attribute(.noteGlyph, at: index, effectiveRange: nil) as? NoteGlyph else { continue }
-                let fragment = layout.lineFragmentUsedRect(forGlyphAt: candidate, effectiveRange: nil)
+                // A glyph's location is from its line fragment's origin, as when it's drawn: the used rect starts at
+                // the text's indent.
+                let fragment = layout.lineFragmentRect(forGlyphAt: candidate, effectiveRange: nil)
                 let location = layout.location(forGlyphAt: candidate)
                 let rect = NSRect(x: fragment.minX + location.x, y: fragment.minY, width: glyph.size.width, height: fragment.height)
                 if rect.insetBy(dx: -2, dy: -2).contains(inner) { return (glyph, index) }

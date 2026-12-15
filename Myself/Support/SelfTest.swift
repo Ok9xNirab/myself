@@ -142,6 +142,7 @@ enum SelfTest {
         #if os(macOS)
         failures += editorKeys()
         failures += editorPaste()
+        failures += editorCheckbox()
         failures += readerTableColumns()
         #endif
         let reparsed = NoteSource.parse(NoteSource.text(tricky), previous: tricky).map(\.block)
@@ -429,6 +430,50 @@ extension SelfTest {
         let popover = NSApp.windows.contains { $0.isVisible && String(describing: type(of: $0)).contains("Popover") }
         print("profile: [[ picker \(popover ? "opened" : "did not open"); windows \(NSApp.windows.map { String(describing: type(of: $0)) })")
         window.contentView = nil
+    }
+
+    /// Clicks a checklist item's checkbox in the editor, on its own block and with the caret in it.
+    static func editorCheckbox() -> [String] {
+        var failures: [String] = []
+        var latest: [NoteBlock] = []
+        let controller = NoteSourceController()
+        let note = Note(categoryID: "nc1", blocks: [NoteBlock(.p, "Intro"), NoteBlock(.todo, "অনুশীলনী ৩.২ সমাধান করা"), NoteBlock(.p, "After")])
+        let view = NoteSourceView(note: note, controller: controller, hideMarkdown: true, knownNotes: [],
+                                  imageURL: { _ in nil }, height: 0, onChange: { latest = $0 }, onHeight: { _ in }, onExitTop: {},
+                                  onOpenImage: { _ in }, onOpenNote: { _ in }, onHoverNote: { _, _ in }, onPasteImage: { _, _ in },
+                                  onSlash: { _ in }, slashKey: { _ in false }, onLinkPicker: { _, _ in }, onHeadings: { _ in }).frame(width: 600, height: 300)
+        let host = NSHostingView(rootView: view)
+        host.frame = NSRect(x: 0, y: 0, width: 600, height: 300)
+        let window = NSWindow(contentRect: host.frame, styleMask: [.borderless], backing: .buffered, defer: false)
+        window.contentView = host
+        host.layoutSubtreeIfNeeded()
+        RunLoop.current.run(until: Date().addingTimeInterval(0.2))
+        guard let text = controller.textView as? NoteSourceTextView, let layout = text.layoutManager else { return ["checkbox: no text view"] }
+        window.makeFirstResponder(text)
+        func click() {
+            let ns = text.string as NSString
+            let box = ns.range(of: "- [")
+            let glyph = layout.glyphIndexForCharacter(at: box.location)
+            let fragment = layout.lineFragmentRect(forGlyphAt: glyph, effectiveRange: nil)
+            let location = layout.location(forGlyphAt: glyph)
+            let font = text.textStorage?.attribute(.font, at: box.location, effectiveRange: nil) as? NSFont ?? .systemFont(ofSize: 15)
+            // The middle of the drawn box.
+            let side = NoteReaderText.checkboxSide(font.pointSize)
+            let inView = NSPoint(x: fragment.minX + location.x + 1 + side / 2 + text.textContainerOrigin.x,
+                                 y: fragment.minY + location.y - font.capHeight / 2 + text.textContainerOrigin.y)
+            if text.coordinator?.click(at: inView, count: 1) != true { failures.append("checkbox: the click wasn't handled") }
+            RunLoop.current.run(until: Date().addingTimeInterval(0.05))
+        }
+        text.setSelectedRange(NSRange(location: 0, length: 0))
+        click()
+        if latest.first(where: { $0.kind == .todo })?.done != true { failures.append("checkbox: a click didn't tick it: \(latest.map { ($0.kind, $0.done) })") }
+        // With the caret in the item.
+        text.setSelectedRange(NSRange(location: (text.string as NSString).range(of: "সমাধান").location, length: 0))
+        RunLoop.current.run(until: Date().addingTimeInterval(0.05))
+        click()
+        if latest.first(where: { $0.kind == .todo })?.done == true { failures.append("checkbox: a click with the caret in it didn't untick it") }
+        window.contentView = nil
+        return failures
     }
 
     /// Pastes a web page's table (HTML, and the same as tab-separated text) and pastes into a scrolled note.
