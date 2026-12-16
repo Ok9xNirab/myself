@@ -883,17 +883,24 @@ struct NoteSourceView: NSViewRepresentable {
             let selection = textView.selectedRange()
             guard selection.length == 0 else { return false }
             let p = selection.location
+            // A `where` on a case with several patterns guards only the last one, so these check the caret in the body.
             switch item.block.kind {
-            case .image where p == NSMaxRange(item.range):
-                deleteLine(item)
-                return true
-            case .bullet, .num, .todo, .toggle, .quote where p == item.content:
-                replace([NSRange(location: item.range.location + item.tabs, length: item.content - item.range.location - item.tabs)], with: [""],
-                        caret: item.range.location + item.tabs)
-                return true
-            case .h1, .h2, .h3 where p == item.content && hideMarkdown:
-                replace([item.marker], with: [""], caret: item.marker.location)
-                return true
+            case .image:
+                if p == NSMaxRange(item.range) {
+                    deleteLine(item)
+                    return true
+                }
+            case .bullet, .num, .todo, .toggle, .quote:
+                if p == item.content {
+                    replace([NSRange(location: item.range.location + item.tabs, length: item.content - item.range.location - item.tabs)], with: [""],
+                            caret: item.range.location + item.tabs)
+                    return true
+                }
+            case .h1, .h2, .h3:
+                if p == item.content && hideMarkdown {
+                    replace([item.marker], with: [""], caret: item.marker.location)
+                    return true
+                }
             default: break
             }
             if p == item.range.location + item.tabs, item.tabs > 0 {
