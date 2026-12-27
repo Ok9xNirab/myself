@@ -336,6 +336,25 @@ private struct FeatureSettings: View {
                     .font(.system(size: 11)).foregroundStyle(.secondary)
                     .frame(maxWidth: .infinity, alignment: .leading)
             }
+
+            if store.isEnabled(.jobStudy) {
+                let days = store.studyDueDays
+                Section {
+                    Stepper(value: Binding(get: { store.studyDueDays }, set: { store.setStudyDueDays($0) }), in: StudyTopic.dueDaysRange) {
+                        HStack {
+                            Text("Revise topics every")
+                            Spacer()
+                            Text("\(days) \(days == 1 ? "day" : "days")").foregroundStyle(.secondary).monospacedDigit()
+                        }
+                    }
+                } header: {
+                    Text("Job Study")
+                } footer: {
+                    Text("A topic is due again once it hasn\u{2019}t been revised for this long. Topics never revised are always due.")
+                        .font(.system(size: 11)).foregroundStyle(.secondary)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
+            }
         }
         .formStyle(.grouped)
         .fixedSize(horizontal: false, vertical: true)

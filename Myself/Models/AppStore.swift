@@ -238,6 +238,7 @@ final class AppStore {
         self.sync = sync
         loadSampleFeatures()
         shareDisabledFeatures()
+        shareStudyDueDays()
         sync.onChange = { [weak self] in self?.reloadSynced() }
         reloadSynced()
         importLocalFolderOnce()
@@ -465,6 +466,24 @@ final class AppStore {
 
     // MARK: Features
 
+    /// Job Study: a topic is due again this many days after its last revision (Settings › Features).
+    private(set) var studyDueDays = StudyTopic.validDueDays(UserDefaults.standard.integer(forKey: PrefKey.studyDueDays))
+
+    func setStudyDueDays(_ days: Int) {
+        let days = StudyTopic.validDueDays(days)
+        guard days != studyDueDays else { return }
+        studyDueDays = days
+        shareStudyDueDays()
+        UserDefaults.standard.set(days, forKey: PrefKey.studyDueDays)
+    }
+
+    /// Hands the interval to the due rule (`StudyTopic.isDue`) and to the App Group, where widgets read it.
+    private func shareStudyDueDays() {
+        StudyTopic.dueDays = studyDueDays
+        SharedStore.defaults.set(studyDueDays, forKey: SharedStore.studyDueDaysKey)
+        WidgetRefresh.schedule()
+    }
+
     func isEnabled(_ page: Page) -> Bool { page.isAvailable && !disabledPages.contains(page) }
 
     var enabledPages: [Page] { Page.allCases.filter(isEnabled) }
@@ -533,7 +552,9 @@ final class AppStore {
         case .university: university.assignments.filter { !$0.done }.count
         case .products: cards(in: .inProgress).count
         case .workout: workout.streak
-        case .jobStudy: jobStudy.reduce(0) { $0 + $1.dueCount }
+        case .jobStudy:
+            // Read here so views showing the count redraw when the interval changes.
+            studyDueDays > 0 ? jobStudy.reduce(0) { $0 + $1.dueCount } : 0
         }
     }
 
@@ -1508,6 +1529,7 @@ final class AppStore {
         }
         if defaults.object(forKey: PrefKey.syncFeatures) as? Bool ?? true {
             settings.disabledFeatures = disabledPages.map(\.rawValue).sorted()
+            settings.studyDueDays = studyDueDays
         }
         return settings
     }
@@ -1524,6 +1546,7 @@ final class AppStore {
         if let remote = sync.readSettings() {
             out.appearance = out.appearance ?? remote.appearance
             out.disabledFeatures = out.disabledFeatures ?? remote.disabledFeatures
+            out.studyDueDays = out.studyDueDays ?? remote.studyDueDays
         }
         sync.writeSettings(out)
         UserDefaults.standard.set(out.updatedAt.timeIntervalSince1970, forKey: Self.settingsSyncedAtKey)
@@ -1561,6 +1584,9 @@ final class AppStore {
             for page in Page.allCases where page.isOptional && isEnabled(page) == disabled.contains(page.rawValue) {
                 setEnabled(page, !disabled.contains(page.rawValue))
             }
+        }
+        if defaults.object(forKey: PrefKey.syncFeatures) as? Bool ?? true, let days = remote.studyDueDays {
+            setStudyDueDays(days)
         }
         defaults.set(remote.updatedAt.timeIntervalSince1970, forKey: Self.settingsSyncedAtKey)
     }

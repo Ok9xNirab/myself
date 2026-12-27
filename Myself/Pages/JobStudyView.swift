@@ -49,6 +49,11 @@ private enum StudyTone {
     static let line = Color.primary.opacity(0.07)
 }
 
+extension EnvironmentValues {
+    /// `store.studyDueDays`, passed down so the views that show what's due redraw when Settings changes it.
+    @Entry fileprivate var studyDueDays = StudyTopic.defaultDueDays
+}
+
 private enum TopicFilter: String, CaseIterable {
     case all = "All", due = "Due", today = "Revised today"
 
@@ -87,6 +92,7 @@ private struct JobStudyContent: View {
                 }
             }
         }
+        .environment(\.studyDueDays, store.studyDueDays)
         .sheet(item: $editing) { subject in
             StudySubjectSheet(draft: subject, undoManager: undoManager) { selection = $0 }
         }
@@ -199,10 +205,11 @@ private struct SubjectButton: View {
     /// In the narrow layout the subjects wrap, so each one gets a fixed width instead of the column's.
     var fixedWidth: Bool
     var action: () -> Void
+    @Environment(\.studyDueDays) private var dueDays
     @State private var hover = HoverState()
 
     var body: some View {
-        let due = subject.dueCount
+        let due = dueDays > 0 ? subject.dueCount : 0
         let color = subject.color
         Button(action: action) {
             HStack(spacing: 12) {
@@ -256,6 +263,7 @@ private struct SubjectButton: View {
 private struct SubjectChecklist: View {
     @Environment(AppStore.self) private var store
     @Environment(\.pageWidth) private var width
+    @Environment(\.studyDueDays) private var dueDays
     var subject: StudySubject
     var onEdit: () -> Void
     var onDelete: () -> Void
@@ -351,7 +359,7 @@ private struct SubjectChecklist: View {
     private var emptyMessage: String {
         if subject.topics.isEmpty { return "No topics yet." }
         switch filter {
-        case .due: return "Nothing due \u{2014} every topic was revised in the last \(StudyTopic.dueDays) days."
+        case .due: return "Nothing due \u{2014} every topic was revised in the last \(dueDays == 1 ? "day" : "\(dueDays) days")."
         case .today: return "Nothing revised today yet."
         case .all: return ""
         }
@@ -409,6 +417,7 @@ private struct TopicRow: View {
     @Environment(AppStore.self) private var store
     @Environment(\.undoManager) private var undoManager
     @Environment(\.pageWidth) private var width
+    @Environment(\.studyDueDays) private var dueDays
     #if os(macOS)
     @Environment(\.openWindow) private var openWindow
     #endif
@@ -505,7 +514,7 @@ private struct TopicRow: View {
             .font(.system(size: 13.5, weight: topic.isDue || topic.revisedToday ? .semibold : .regular))
             .foregroundStyle(topic.revisedToday ? StudyTone.greenText : topic.isDue ? StudyTone.orangeText : Palette.ink2)
             .lineLimit(1)
-            .help(topic.isDue ? "Due \u{2014} not revised in the last \(StudyTopic.dueDays) days" : "Last revised")
+            .help(topic.isDue ? "Due \u{2014} not revised in the last \(dueDays == 1 ? "day" : "\(dueDays) days")" : "Last revised")
     }
 
     private var stepper: some View {

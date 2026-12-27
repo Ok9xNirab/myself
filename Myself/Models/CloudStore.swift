@@ -7,6 +7,8 @@ import CloudKit
 struct SyncedSettings: Codable, Equatable {
     var appearance: [String: String]?
     var disabledFeatures: [String]?
+    /// Job Study's due interval; travels with feature visibility. Optional so settings from older versions decode.
+    var studyDueDays: Int?
     var updatedAt = Date.distantPast
 }
 

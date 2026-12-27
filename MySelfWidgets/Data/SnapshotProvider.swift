@@ -12,6 +12,7 @@ struct SnapshotEntry: TimelineEntry {
 extension WidgetSnapshot {
     /// The data for a timeline: the store's, or nothing (empty states) when there's no store yet.
     static func current() -> (snapshot: WidgetSnapshot, readable: Bool) {
+        StudyTopic.dueDays = SharedStore.studyDueDays
         if let snapshot = WidgetStore.load() { return (snapshot, true) }
         return (WidgetSnapshot(disabled: SharedStore.disabledFeatures), false)
     }

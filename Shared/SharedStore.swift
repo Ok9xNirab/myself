@@ -65,7 +65,7 @@ enum SharedStore {
         FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: appGroup) != nil
     }
 
-    /// UserDefaults in the App Group. The app copies the settings widgets need here (`disabledFeatures`).
+    /// UserDefaults in the App Group. The app copies the settings widgets need here (`disabledFeatures`, `studyDueDays`).
     static var defaults: UserDefaults { UserDefaults(suiteName: appGroup) ?? .standard }
 
     /// The App Group copy of Settings › Features: `Page` raw values that are turned off.
@@ -74,6 +74,11 @@ enum SharedStore {
     static var disabledFeatures: Set<String> {
         Set(defaults.stringArray(forKey: disabledFeaturesKey) ?? [])
     }
+
+    /// The App Group copy of Settings › Features › Job Study: days after a revision until a topic is due again.
+    static let studyDueDaysKey = scoped("studyDueDays")
+
+    static var studyDueDays: Int { StudyTopic.validDueDays(defaults.integer(forKey: studyDueDaysKey)) }
 
     /// Describes `cloudSchema`, so a process can tell whether the store was last opened with the schema it has.
     private static var schemaFingerprint: String {

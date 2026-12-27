@@ -224,8 +224,18 @@ struct KanbanCard: Identifiable, Equatable, Codable, SyncRecord {
 // MARK: Job study
 
 struct StudyTopic: Identifiable, Equatable, Codable {
+    nonisolated static let defaultDueDays = 7
+    nonisolated static let dueDaysRange = 1...365
+
     /// A topic counts as due once this many days have passed since its last revision (or if it was never revised).
-    static let dueDays = 7
+    /// Set in Settings › Features: the app keeps it current (`AppStore.setStudyDueDays`), and widgets read the App
+    /// Group's copy before each timeline.
+    nonisolated(unsafe) static var dueDays = SharedStore.studyDueDays
+
+    /// A saved value made usable: the default when nothing is saved (0), otherwise kept within `dueDaysRange`.
+    nonisolated static func validDueDays(_ days: Int) -> Int {
+        days <= 0 ? defaultDueDays : min(days, dueDaysRange.upperBound)
+    }
 
     var id = newID()
     var name: String

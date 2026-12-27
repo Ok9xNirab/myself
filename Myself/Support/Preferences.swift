@@ -17,6 +17,7 @@ enum PrefKey {
     static let autoSync = "iCloudAutoSync"        // off: sync only on ⌘S (Sync Now)
     static let syncFeatures = "syncFeatureVisibility"
     static let syncAppearance = "syncAppearance"
+    static let studyDueDays = "studyDueDays"      // Job Study: days after a revision until a topic is due again (Int)
     static let menuBarIcon = "showMenuBarIcon"
     static let lastSynced = "lastSynced"          // TimeInterval since 1970
     static let checkForUpdates = "checkForUpdates"
