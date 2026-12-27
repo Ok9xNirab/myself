@@ -1,16 +1,17 @@
 import SwiftUI
 
 /// Settings › Appearance › Theme: the colours of the soft mesh behind the top of every page ("space background" in
-/// the v2 design). Ink is the one dark theme.
+/// the v2 design). Ink is the one dark theme, and None leaves the page background plain.
 enum SpaceTheme: String, CaseIterable, Identifiable {
-    case dawn, dusk, ember, lagoon, meadow, orchid, paper, ink
+    case none, dawn, dusk, ember, lagoon, meadow, orchid, paper, ink
 
     var id: Self { self }
     var title: String { rawValue.capitalized }
 
-    /// The three gradient stops (top left, top middle, top right), from the design's `THP`.
+    /// The three gradient stops (top left, top middle, top right), from the design's `THP`. Empty for None.
     var colors: [UInt32] {
         switch self {
+        case .none: []
         case .dawn: [0xFFD3B0, 0xC9D5FF, 0xF7C6E0]
         case .dusk: [0xD9C6FF, 0xF4C6EA, 0xBCCAFF]
         case .ember: [0xFFC996, 0xFFE3A8, 0xFFAE93]
@@ -134,11 +135,13 @@ struct ScapeBackground: View {
     var body: some View {
         ZStack(alignment: .top) {
             Palette.background
-            MeshGradientView(colors: theme.colors, filled: false)
-                .frame(height: height)
-                .mask(LinearGradient(stops: [.init(color: .black, location: 0), .init(color: .black, location: 0.6), .init(color: .clear, location: 1)],
-                                     startPoint: .top, endPoint: .bottom))
-                .opacity(scheme == .dark ? (theme.isDark ? 0.8 : 0.4) : 1)
+            if theme != .none {
+                MeshGradientView(colors: theme.colors, filled: false)
+                    .frame(height: height)
+                    .mask(LinearGradient(stops: [.init(color: .black, location: 0), .init(color: .black, location: 0.6), .init(color: .clear, location: 1)],
+                                         startPoint: .top, endPoint: .bottom))
+                    .opacity(scheme == .dark ? (theme.isDark ? 0.8 : 0.4) : 1)
+            }
         }
         .ignoresSafeArea()
     }
@@ -158,12 +161,12 @@ struct SpaceThemePicker: View {
     @Binding var selection: SpaceTheme
 
     var body: some View {
-        LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 8), count: 4), spacing: 10) {
+        LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 8), count: 3), spacing: 10) {
             ForEach(SpaceTheme.allCases) { theme in
                 let on = theme == selection
                 Button { selection = theme } label: {
                     VStack(spacing: 5) {
-                        MeshGradientView(colors: theme.colors)
+                        swatch(theme)
                             .frame(height: 40)
                             .clipShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
                             .overlay(RoundedRectangle(cornerRadius: 9, style: .continuous).strokeBorder(Color.primary.opacity(0.12), lineWidth: 0.5))
@@ -176,9 +179,20 @@ struct SpaceThemePicker: View {
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
-                .accessibilityLabel("\(theme.title) theme")
+                .accessibilityLabel(theme == .none ? "No background" : "\(theme.title) theme")
                 .accessibilityAddTraits(on ? .isSelected : [])
             }
+        }
+    }
+
+    /// The theme's mesh, or for None the plain page colour with a slashed circle.
+    @ViewBuilder private func swatch(_ theme: SpaceTheme) -> some View {
+        if theme == .none {
+            Palette.background.overlay {
+                Image(systemName: "circle.slash").font(.system(size: 15)).foregroundStyle(.tertiary)
+            }
+        } else {
+            MeshGradientView(colors: theme.colors)
         }
     }
 }

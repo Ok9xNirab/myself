@@ -41,7 +41,7 @@ private struct AppearanceSettings: View {
                 VStack(alignment: .leading, spacing: 10) {
                     VStack(alignment: .leading, spacing: 2) {
                         Text("Space background")
-                        Text("The colours behind the top of every page. Ink is a dark theme.")
+                        Text("The colours behind the top of every page. Ink is a dark theme; None leaves pages plain.")
                             .font(.system(size: 11)).foregroundStyle(.secondary)
                     }
                     SpaceThemePicker(selection: $theme)
